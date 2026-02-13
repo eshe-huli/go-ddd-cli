@@ -1,0 +1,33 @@
+package entities
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+{{- if .NeedsDecimal}}
+	"github.com/shopspring/decimal"
+{{- end}}
+)
+
+// {{.EntityNamePascal}} is the domain entity
+type {{.EntityNamePascal}} struct {
+	ID        uuid.UUID  `json:"id"`
+{{- range .Fields}}
+	{{pascal .Name}} {{.GoType}} `json:"{{.JsonTag}}"`
+{{- end}}
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// New{{.EntityNamePascal}} creates a new {{.EntityNamePascal}} entity
+func New{{.EntityNamePascal}}({{range $i, $f := .Fields}}{{if $i}}, {{end}}{{camel $f.Name}} {{$f.GoType}}{{end}}) *{{.EntityNamePascal}} {
+	now := time.Now()
+	return &{{.EntityNamePascal}}{
+		ID:        uuid.New(),
+{{- range .Fields}}
+		{{pascal .Name}}: {{camel .Name}},
+{{- end}}
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+}

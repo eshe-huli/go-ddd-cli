@@ -1,0 +1,21 @@
+package usecases
+
+import (
+	"context"
+)
+
+// {{.UsecaseNamePascal}}Usecase handles the {{.UsecaseNamePascal}} business logic
+type {{.UsecaseNamePascal}}Usecase struct {
+	// Add dependencies here
+}
+
+// New{{.UsecaseNamePascal}}Usecase creates a new {{.UsecaseNamePascal}}Usecase
+func New{{.UsecaseNamePascal}}Usecase() *{{.UsecaseNamePascal}}Usecase {
+	return &{{.UsecaseNamePascal}}Usecase{}
+}
+
+// Execute runs the {{.UsecaseNamePascal}} use case
+func (u *{{.UsecaseNamePascal}}Usecase) Execute(ctx context.Context) error {
+	// TODO: implement
+	return nil
+}

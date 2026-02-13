@@ -1,0 +1,25 @@
+package events
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// {{.EventNamePascal}}Event represents the {{.EventNamePascal}} domain event
+type {{.EventNamePascal}}Event struct {
+	ID        uuid.UUID   `json:"id"`
+	EventType string      `json:"event_type"`
+	Timestamp time.Time   `json:"timestamp"`
+	Data      interface{} `json:"data"`
+}
+
+// New{{.EventNamePascal}}Event creates a new {{.EventNamePascal}}Event
+func New{{.EventNamePascal}}Event(data interface{}) {{.EventNamePascal}}Event {
+	return {{.EventNamePascal}}Event{
+		ID:        uuid.New(),
+		EventType: "{{snake .EventNamePascal}}",
+		Timestamp: time.Now(),
+		Data:      data,
+	}
+}

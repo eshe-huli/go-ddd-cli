@@ -1,0 +1,67 @@
+package persistence
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"{{.ModulePath}}/modules/{{.ModuleName}}/domain/entities"
+	"{{.ModulePath}}/modules/{{.ModuleName}}/domain/repositories"
+)
+
+// {{.EntityNamePascal}}RepositoryImpl implements {{.EntityNamePascal}}Repository using GORM
+type {{.EntityNamePascal}}RepositoryImpl struct {
+	db     *gorm.DB
+	mapper *{{.EntityNamePascal}}Mapper
+}
+
+// New{{.EntityNamePascal}}Repository creates a new {{.EntityNamePascal}}RepositoryImpl
+func New{{.EntityNamePascal}}Repository(db *gorm.DB) repositories.{{.EntityNamePascal}}Repository {
+	return &{{.EntityNamePascal}}RepositoryImpl{
+		db:     db,
+		mapper: &{{.EntityNamePascal}}Mapper{},
+	}
+}
+
+// FindByID finds a {{.EntityNamePascal}} by ID
+func (r *{{.EntityNamePascal}}RepositoryImpl) FindByID(ctx context.Context, id uuid.UUID) (*entities.{{.EntityNamePascal}}, error) {
+	var model {{.EntityNamePascal}}Model
+	if err := r.db.WithContext(ctx).First(&model, "id = ?", id).Error; err != nil {
+		return nil, fmt.Errorf("{{.EntityNameSnake}} not found: %w", err)
+	}
+	return r.mapper.ToEntity(&model), nil
+}
+
+// FindAll retrieves paginated {{.EntityNamePluralPascal}}
+func (r *{{.EntityNamePascal}}RepositoryImpl) FindAll(ctx context.Context, page, pageSize int) ([]*entities.{{.EntityNamePascal}}, int64, error) {
+	var models []*{{.EntityNamePascal}}Model
+	var total int64
+
+	r.db.WithContext(ctx).Model(&{{.EntityNamePascal}}Model{}).Count(&total)
+
+	offset := (page - 1) * pageSize
+	if err := r.db.WithContext(ctx).Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&models).Error; err != nil {
+		return nil, 0, err
+	}
+
+	return r.mapper.ToEntityList(models), total, nil
+}
+
+// Create creates a new {{.EntityNamePascal}}
+func (r *{{.EntityNamePascal}}RepositoryImpl) Create(ctx context.Context, entity *entities.{{.EntityNamePascal}}) error {
+	model := r.mapper.ToModel(entity)
+	return r.db.WithContext(ctx).Create(model).Error
+}
+
+// Update updates an existing {{.EntityNamePascal}}
+func (r *{{.EntityNamePascal}}RepositoryImpl) Update(ctx context.Context, entity *entities.{{.EntityNamePascal}}) error {
+	model := r.mapper.ToModel(entity)
+	return r.db.WithContext(ctx).Save(model).Error
+}
+
+// Delete deletes a {{.EntityNamePascal}} by ID
+func (r *{{.EntityNamePascal}}RepositoryImpl) Delete(ctx context.Context, id uuid.UUID) error {
+	return r.db.WithContext(ctx).Delete(&{{.EntityNamePascal}}Model{}, "id = ?", id).Error
+}

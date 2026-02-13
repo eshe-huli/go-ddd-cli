@@ -1,0 +1,46 @@
+package dto
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+{{- if .NeedsDecimal}}
+	"github.com/shopspring/decimal"
+{{- end}}
+
+	"{{.ModulePath}}/modules/{{.ModuleName}}/domain/entities"
+)
+
+// {{.EntityNamePascal}}Response is the DTO for {{.EntityNamePascal}} output
+type {{.EntityNamePascal}}Response struct {
+	ID        uuid.UUID `json:"id"`
+{{- range .Fields}}
+	{{pascal .Name}} {{.GoType}} `json:"{{.JsonTag}}"`
+{{- end}}
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// To{{.EntityNamePascal}}Response converts entity to response DTO
+func To{{.EntityNamePascal}}Response(e *entities.{{.EntityNamePascal}}) *{{.EntityNamePascal}}Response {
+	if e == nil {
+		return nil
+	}
+	return &{{.EntityNamePascal}}Response{
+		ID:        e.ID,
+{{- range .Fields}}
+		{{pascal .Name}}: e.{{pascal .Name}},
+{{- end}}
+		CreatedAt: e.CreatedAt,
+		UpdatedAt: e.UpdatedAt,
+	}
+}
+
+// To{{.EntityNamePascal}}ResponseList converts a list of entities to response DTOs
+func To{{.EntityNamePascal}}ResponseList(items []*entities.{{.EntityNamePascal}}) []*{{.EntityNamePascal}}Response {
+	result := make([]*{{.EntityNamePascal}}Response, len(items))
+	for i, item := range items {
+		result[i] = To{{.EntityNamePascal}}Response(item)
+	}
+	return result
+}

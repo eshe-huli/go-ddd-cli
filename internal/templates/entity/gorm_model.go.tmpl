@@ -1,0 +1,25 @@
+package persistence
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+{{- if .NeedsDecimal}}
+	"github.com/shopspring/decimal"
+{{- end}}
+)
+
+// {{.EntityNamePascal}}Model is the GORM model for {{.EntityNamePascal}}
+type {{.EntityNamePascal}}Model struct {
+	ID        uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()"`
+{{- range .Fields}}
+	{{pascal .Name}} {{.GoType}} `gorm:"{{.GormTag}}"`
+{{- end}}
+	CreatedAt time.Time `gorm:"autoCreateTime"`
+	UpdatedAt time.Time `gorm:"autoUpdateTime"`
+}
+
+// TableName returns the table name
+func ({{.EntityNamePascal}}Model) TableName() string {
+	return "{{.EntityNamePluralSnake}}"
+}

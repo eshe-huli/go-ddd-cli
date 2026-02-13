@@ -1,0 +1,16 @@
+package http
+
+import (
+	"github.com/gofiber/fiber/v2"
+)
+
+// Register{{.EntityNamePascal}}Routes registers routes for {{.EntityNamePascal}}
+func Register{{.EntityNamePascal}}Routes(router fiber.Router, handler *{{.EntityNamePascal}}Handler) {
+	group := router.Group("/{{.EntityNamePluralSnake}}")
+
+	group.Post("/", handler.Create)
+	group.Get("/", handler.List)
+	group.Get("/:id", handler.GetByID)
+	group.Put("/:id", handler.Update)
+	group.Delete("/:id", handler.Delete)
+}

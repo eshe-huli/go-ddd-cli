@@ -1,0 +1,145 @@
+package http
+
+import (
+	"github.com/go-playground/validator/v10"
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+
+	"{{.ModulePath}}/modules/{{.ModuleName}}/application/dto"
+	"{{.ModulePath}}/modules/{{.ModuleName}}/application/usecases"
+	"{{.ModulePath}}/shared/response"
+)
+
+var validate = validator.New()
+
+// {{.EntityNamePascal}}Handler handles HTTP requests for {{.EntityNamePascal}}
+type {{.EntityNamePascal}}Handler struct {
+	usecase *usecases.{{.EntityNamePascal}}Usecase
+}
+
+// New{{.EntityNamePascal}}Handler creates a new {{.EntityNamePascal}}Handler
+func New{{.EntityNamePascal}}Handler(usecase *usecases.{{.EntityNamePascal}}Usecase) *{{.EntityNamePascal}}Handler {
+	return &{{.EntityNamePascal}}Handler{usecase: usecase}
+}
+
+// Create handles POST /{{.EntityNamePluralSnake}}
+// @Summary Create a new {{.EntityNamePascal}}
+// @Tags {{.EntityNamePluralPascal}}
+// @Accept json
+// @Produce json
+// @Param body body dto.Create{{.EntityNamePascal}}Request true "Create {{.EntityNamePascal}}"
+// @Success 201 {object} response.Response
+// @Failure 400 {object} response.Response
+// @Router /{{.EntityNamePluralSnake}} [post]
+func (h *{{.EntityNamePascal}}Handler) Create(c *fiber.Ctx) error {
+	var req dto.Create{{.EntityNamePascal}}Request
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Invalid request body")
+	}
+	if err := validate.Struct(req); err != nil {
+		return response.BadRequest(c, err.Error())
+	}
+
+	result, err := h.usecase.Create(c.Context(), &req)
+	if err != nil {
+		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+	}
+
+	return response.Created(c, result)
+}
+
+// GetByID handles GET /{{.EntityNamePluralSnake}}/:id
+// @Summary Get a {{.EntityNamePascal}} by ID
+// @Tags {{.EntityNamePluralPascal}}
+// @Produce json
+// @Param id path string true "{{.EntityNamePascal}} ID"
+// @Success 200 {object} response.Response
+// @Failure 404 {object} response.Response
+// @Router /{{.EntityNamePluralSnake}}/{id} [get]
+func (h *{{.EntityNamePascal}}Handler) GetByID(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Invalid ID format")
+	}
+
+	result, err := h.usecase.GetByID(c.Context(), id)
+	if err != nil {
+		return response.NotFound(c, err.Error())
+	}
+
+	return response.OK(c, result)
+}
+
+// List handles GET /{{.EntityNamePluralSnake}}
+// @Summary List {{.EntityNamePluralPascal}}
+// @Tags {{.EntityNamePluralPascal}}
+// @Produce json
+// @Param page query int false "Page number" default(1)
+// @Param page_size query int false "Page size" default(10)
+// @Success 200 {object} response.PaginatedResponse
+// @Router /{{.EntityNamePluralSnake}} [get]
+func (h *{{.EntityNamePascal}}Handler) List(c *fiber.Ctx) error {
+	var pagination dto.PaginationRequest
+	if err := c.QueryParser(&pagination); err != nil {
+		return response.BadRequest(c, "Invalid pagination params")
+	}
+
+	page := pagination.GetPage()
+	pageSize := pagination.GetPageSize()
+
+	items, total, err := h.usecase.List(c.Context(), page, pageSize)
+	if err != nil {
+		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+	}
+
+	return response.Paginated(c, items, page, pageSize, total)
+}
+
+// Update handles PUT /{{.EntityNamePluralSnake}}/:id
+// @Summary Update a {{.EntityNamePascal}}
+// @Tags {{.EntityNamePluralPascal}}
+// @Accept json
+// @Produce json
+// @Param id path string true "{{.EntityNamePascal}} ID"
+// @Param body body dto.Update{{.EntityNamePascal}}Request true "Update {{.EntityNamePascal}}"
+// @Success 200 {object} response.Response
+// @Failure 400,404 {object} response.Response
+// @Router /{{.EntityNamePluralSnake}}/{id} [put]
+func (h *{{.EntityNamePascal}}Handler) Update(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Invalid ID format")
+	}
+
+	var req dto.Update{{.EntityNamePascal}}Request
+	if err := c.BodyParser(&req); err != nil {
+		return response.BadRequest(c, "Invalid request body")
+	}
+
+	result, err := h.usecase.Update(c.Context(), id, &req)
+	if err != nil {
+		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+	}
+
+	return response.OK(c, result)
+}
+
+// Delete handles DELETE /{{.EntityNamePluralSnake}}/:id
+// @Summary Delete a {{.EntityNamePascal}}
+// @Tags {{.EntityNamePluralPascal}}
+// @Param id path string true "{{.EntityNamePascal}} ID"
+// @Success 204
+// @Failure 404 {object} response.Response
+// @Router /{{.EntityNamePluralSnake}}/{id} [delete]
+func (h *{{.EntityNamePascal}}Handler) Delete(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return response.BadRequest(c, "Invalid ID format")
+	}
+
+	if err := h.usecase.Delete(c.Context(), id); err != nil {
+		return response.Error(c, fiber.StatusInternalServerError, err.Error())
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}

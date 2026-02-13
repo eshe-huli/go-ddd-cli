@@ -1,0 +1,85 @@
+package usecases
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"{{.ModulePath}}/modules/{{.ModuleName}}/application/dto"
+	"{{.ModulePath}}/modules/{{.ModuleName}}/domain/entities"
+	"{{.ModulePath}}/modules/{{.ModuleName}}/domain/repositories"
+)
+
+// {{.EntityNamePascal}}Usecase handles business logic for {{.EntityNamePascal}}
+type {{.EntityNamePascal}}Usecase struct {
+	repo repositories.{{.EntityNamePascal}}Repository
+}
+
+// New{{.EntityNamePascal}}Usecase creates a new {{.EntityNamePascal}}Usecase
+func New{{.EntityNamePascal}}Usecase(repo repositories.{{.EntityNamePascal}}Repository) *{{.EntityNamePascal}}Usecase {
+	return &{{.EntityNamePascal}}Usecase{repo: repo}
+}
+
+// Create creates a new {{.EntityNamePascal}}
+func (u *{{.EntityNamePascal}}Usecase) Create(ctx context.Context, req *dto.Create{{.EntityNamePascal}}Request) (*dto.{{.EntityNamePascal}}Response, error) {
+	entity := entities.New{{.EntityNamePascal}}(
+{{- range $i, $f := .Fields}}
+		req.{{pascal $f.Name}},
+{{- end}}
+	)
+
+	if err := u.repo.Create(ctx, entity); err != nil {
+		return nil, fmt.Errorf("failed to create {{.EntityNameSnake}}: %w", err)
+	}
+
+	return dto.To{{.EntityNamePascal}}Response(entity), nil
+}
+
+// GetByID retrieves a {{.EntityNamePascal}} by ID
+func (u *{{.EntityNamePascal}}Usecase) GetByID(ctx context.Context, id uuid.UUID) (*dto.{{.EntityNamePascal}}Response, error) {
+	entity, err := u.repo.FindByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("{{.EntityNameSnake}} not found: %w", err)
+	}
+	return dto.To{{.EntityNamePascal}}Response(entity), nil
+}
+
+// List retrieves paginated {{.EntityNamePluralPascal}}
+func (u *{{.EntityNamePascal}}Usecase) List(ctx context.Context, page, pageSize int) ([]*dto.{{.EntityNamePascal}}Response, int64, error) {
+	items, total, err := u.repo.FindAll(ctx, page, pageSize)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to list {{.EntityNamePluralSnake}}: %w", err)
+	}
+	return dto.To{{.EntityNamePascal}}ResponseList(items), total, nil
+}
+
+// Update updates a {{.EntityNamePascal}}
+func (u *{{.EntityNamePascal}}Usecase) Update(ctx context.Context, id uuid.UUID, req *dto.Update{{.EntityNamePascal}}Request) (*dto.{{.EntityNamePascal}}Response, error) {
+	entity, err := u.repo.FindByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("{{.EntityNameSnake}} not found: %w", err)
+	}
+
+{{range .Fields}}
+	if req.{{pascal .Name}} != nil {
+		entity.{{pascal .Name}} = *req.{{pascal .Name}}
+	}
+{{- end}}
+	entity.UpdatedAt = time.Now()
+
+	if err := u.repo.Update(ctx, entity); err != nil {
+		return nil, fmt.Errorf("failed to update {{.EntityNameSnake}}: %w", err)
+	}
+
+	return dto.To{{.EntityNamePascal}}Response(entity), nil
+}
+
+// Delete deletes a {{.EntityNamePascal}}
+func (u *{{.EntityNamePascal}}Usecase) Delete(ctx context.Context, id uuid.UUID) error {
+	if err := u.repo.Delete(ctx, id); err != nil {
+		return fmt.Errorf("failed to delete {{.EntityNameSnake}}: %w", err)
+	}
+	return nil
+}

@@ -1,0 +1,36 @@
+package {{.ModuleName}}
+
+import (
+	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
+
+	entityhttp "{{.ModulePath}}/modules/{{.ModuleName}}/infrastructure/http"
+	"{{.ModulePath}}/modules/{{.ModuleName}}/infrastructure/persistence"
+	"{{.ModulePath}}/modules/{{.ModuleName}}/application/usecases"
+)
+
+// Module wires up all dependencies for the {{.ModuleNamePascal}} module
+type Module struct {
+	DB *gorm.DB
+}
+
+// NewModule creates a new {{.ModuleNamePascal}} module
+func NewModule(db *gorm.DB) *Module {
+	return &Module{DB: db}
+}
+
+// RegisterRoutes registers all HTTP routes for this module
+func (m *Module) RegisterRoutes(router fiber.Router) {
+	// {{.EntityNamePascal}}
+	{{.EntityNameCamel}}Repo := persistence.New{{.EntityNamePascal}}Repository(m.DB)
+	{{.EntityNameCamel}}Usecase := usecases.New{{.EntityNamePascal}}Usecase({{.EntityNameCamel}}Repo)
+	{{.EntityNameCamel}}Handler := entityhttp.New{{.EntityNamePascal}}Handler({{.EntityNameCamel}}Usecase)
+	entityhttp.Register{{.EntityNamePascal}}Routes(router, {{.EntityNameCamel}}Handler)
+}
+
+// AutoMigrate runs database migrations for this module
+func (m *Module) AutoMigrate() error {
+	return m.DB.AutoMigrate(
+		&persistence.{{.EntityNamePascal}}Model{},
+	)
+}
