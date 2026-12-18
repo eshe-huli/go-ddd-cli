@@ -93,6 +93,7 @@ type ReceiptStore interface {
 type PermissionDecision struct {
 	Allowed   bool
 	Reference string // what granted it, for the audit record
+	Reason    string // why it was refused, in words the caller can act on
 }
 
 // PermissionChecker decides whether the caller holds a permission (INTENT).

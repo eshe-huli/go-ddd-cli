@@ -72,7 +72,8 @@ index.
 Every route is added through `httpx.Routes` and names its permission
 (`<module>.<aggregate>.<action>`). With `PERMISSIONS=deny` (the default)
 every protected route answers 403 until a real checker is bound in
-`cmd/server/main.go`.
+`cmd/server/main.go`. A checker that refuses may give a `Reason`; the 403
+carries it, so the caller learns who could do it instead.
 
 ## Identifiers
 

@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,7 +44,26 @@ func moduleNames(s string) (spec.Names, error) {
 	if reservedModules[n.Lower] {
 		return n, fmt.Errorf("module %q: %s is taken by the platform; choose another name", s, n.Lower)
 	}
+	if err := goPackageName(n.Lower); err != nil {
+		return n, fmt.Errorf("module %q: %w", s, err)
+	}
 	return n, nil
+}
+
+// generatedNames are identifiers the generated code declares in files that
+// import an aggregate's package; a package of the same name would be hidden.
+var generatedNames = map[string]bool{
+	"arg": true, "c": true, "cmd": true, "ctx": true, "e": true, "ec": true, "err": true, "h": true, "id": true,
+	"op": true, "out": true, "r": true, "rec": true, "req": true, "res": true, "s": true, "v": true, "where": true,
+}
+
+// goPackageName refuses a package name Go cannot compile or that hides a
+// built-in name (error, string, len...) in every file that imports it.
+func goPackageName(pkg string) error {
+	if token.IsKeyword(pkg) || types.Universe.Lookup(pkg) != nil {
+		return fmt.Errorf("%s is a Go keyword or built-in name and cannot name a package; choose a more specific name", pkg)
+	}
+	return nil
 }
 
 func newGenerateModule() *cobra.Command {
@@ -191,6 +211,12 @@ func loadAggregate(p *project.Project, module, name string) (spec.Aggregate, err
 	n, err := spec.NewNames(name)
 	if err != nil {
 		return spec.Aggregate{}, fmt.Errorf("aggregate name: %w", err)
+	}
+	if err := goPackageName(n.Lower); err != nil {
+		return spec.Aggregate{}, fmt.Errorf("aggregate %q: %w", name, err)
+	}
+	if generatedNames[n.Lower] {
+		return spec.Aggregate{}, fmt.Errorf("aggregate %q: %s is a name the generated code declares beside the aggregate's package; choose a more specific name", name, n.Lower)
 	}
 	dir := p.ModuleDir(m.Lower)
 	pkg, err := packageName(filepath.Join(p.Root, dir))
