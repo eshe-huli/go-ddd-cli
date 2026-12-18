@@ -1,0 +1,176 @@
+package httpx
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"{{.ModulePath}}/internal/shared/domain"
+)
+
+// Validation collects every problem of a request, so the caller learns
+// them all at once (EDGE). Request types read wire values with the helpers
+// below into a typed command.
+type Validation struct {
+	problems []FieldProblem
+}
+
+// Add records a problem with a field.
+func (v *Validation) Add(field, problem string) {
+	v.problems = append(v.problems, FieldProblem{Field: field, Problem: problem})
+}
+
+// Err is nil when nothing was wrong, else one 400 naming every problem.
+func (v *Validation) Err() error {
+	if len(v.problems) == 0 {
+		return nil
+	}
+	return BadRequest("invalid_request", "The request is not valid", v.problems...)
+}
+
+// Present returns in, recording that a required field is missing.
+func Present[T any](v *Validation, field string, in *T, required bool) *T {
+	if in == nil && required {
+		v.Add(field, "is required")
+	}
+	return in
+}
+
+// Text checks a text field: present when required, never blank, at most
+// max characters (0: no limit).
+func Text(v *Validation, field string, in *string, required bool, max int) *string {
+	switch {
+	case in == nil:
+		if required {
+			v.Add(field, "is required")
+		}
+		return nil
+	case strings.TrimSpace(*in) == "":
+		v.Add(field, "must not be blank")
+		return nil
+	case max > 0 && utf8.RuneCountInString(*in) > max:
+		v.Add(field, fmt.Sprintf("must be at most %d characters", max))
+		return nil
+	}
+	return in
+}
+
+// Parsed reads a text field with parse; hint says what it must look like.
+func Parsed[T any](v *Validation, field string, in *string, required bool, parse func(string) (T, error), hint string) *T {
+	if in == nil {
+		if required {
+			v.Add(field, "is required")
+		}
+		return nil
+	}
+	x, err := parse(*in)
+	if err != nil {
+		v.Add(field, "must be "+hint)
+		return nil
+	}
+	return &x
+}
+
+// MoneyOf reads an amount: exact decimal text and a currency this service handles.
+func MoneyOf(v *Validation, field string, in *Money, required bool) *domain.Money {
+	if in == nil {
+		if required {
+			v.Add(field, "is required")
+		}
+		return nil
+	}
+	m, err := domain.ParseMoney(in.Amount, in.Currency)
+	if err != nil {
+		var de *domain.Error
+		if errors.As(err, &de) {
+			v.Add(field, de.Message())
+		} else {
+			v.Add(field, "is not a valid amount")
+		}
+		return nil
+	}
+	return &m
+}
+
+// Patch is one field of a partial update: left out, null or a value.
+type Patch[T any] struct {
+	Present bool
+	Null    bool
+	Value   T
+}
+
+// UnmarshalJSON runs only for fields the body has; nested unknown fields are refused.
+func (p *Patch[T]) UnmarshalJSON(b []byte) error {
+	p.Present = true
+	if string(bytes.TrimSpace(b)) == "null" {
+		p.Null = true
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return dec.Decode(&p.Value)
+}
+
+// patched handles absence and null: it reports whether the caller set a
+// value, and whether they cleared an optional one.
+func patched[T any](v *Validation, field string, in Patch[T], required bool) (set, clear bool) {
+	switch {
+	case !in.Present:
+		return false, false
+	case in.Null && required:
+		v.Add(field, "cannot be null")
+		return false, false
+	case in.Null:
+		return false, true
+	}
+	return true, false
+}
+
+// PatchValue reads a patch field as it is.
+func PatchValue[T any](v *Validation, field string, in Patch[T], required bool) (*T, bool) {
+	set, clear := patched(v, field, in, required)
+	if !set {
+		return nil, clear
+	}
+	x := in.Value
+	return &x, false
+}
+
+// PatchText reads a text patch field with Text's checks.
+func PatchText(v *Validation, field string, in Patch[string], required bool, max int) (*string, bool) {
+	set, clear := patched(v, field, in, required)
+	if !set {
+		return nil, clear
+	}
+	return Text(v, field, &in.Value, true, max), false
+}
+
+// PatchParsed reads a patch field with parse.
+func PatchParsed[T any](v *Validation, field string, in Patch[string], required bool, parse func(string) (T, error), hint string) (*T, bool) {
+	set, clear := patched(v, field, in, required)
+	if !set {
+		return nil, clear
+	}
+	return Parsed(v, field, &in.Value, true, parse, hint), false
+}
+
+// PatchMoney reads an amount patch field.
+func PatchMoney(v *Validation, field string, in Patch[Money], required bool) (*domain.Money, bool) {
+	set, clear := patched(v, field, in, required)
+	if !set {
+		return nil, clear
+	}
+	return MoneyOf(v, field, &in.Value, true), false
+}
+
+// Map maps an optional value, keeping nil as nil.
+func Map[T, U any](p *T, f func(T) U) *U {
+	if p == nil {
+		return nil
+	}
+	u := f(*p)
+	return &u
+}

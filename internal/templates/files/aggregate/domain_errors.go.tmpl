@@ -1,0 +1,16 @@
+package {{.Pkg}}
+
+import shareddomain "{{.Shared "shared/domain"}}"
+
+// Errors of the {{.Name.Words}} aggregate (EDGE): stable codes, messages a caller may read.
+var (
+	ErrNotFound            = shareddomain.NotFound("{{.Code "not_found"}}", "The {{.Name.Words}} does not exist")
+	ErrArchived            = shareddomain.Conflict("{{.Code "archived"}}", "The {{.Name.Words}} is archived")
+	ErrChangedConcurrently = shareddomain.Conflict("{{.Code "changed_concurrently"}}", "The {{.Name.Words}} changed while this request ran; read it again and retry")
+{{- if .HasUnique}}
+	ErrDuplicate = shareddomain.Conflict("{{.Code "duplicate"}}", "Another {{.Name.Words}} already has one of these unique values")
+{{- end}}
+{{- range .RequiredTexts}}
+	{{.RequiredErr}} = shareddomain.RuleViolation("{{$.Code (print .Snake "_required")}}", "{{.Sentence}} is required")
+{{- end}}
+)

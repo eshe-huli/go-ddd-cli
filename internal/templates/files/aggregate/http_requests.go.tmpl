@@ -1,0 +1,47 @@
+package http
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+
+	"{{.Import "application/command"}}"
+	"{{.Shared "platform/httpx"}}"
+	shareddomain "{{.Shared "shared/domain"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// create{{.Name.Pascal}}Request is the body of POST /{{.Route}}.
+type create{{.Name.Pascal}}Request struct {
+{{- range .Fields}}
+	{{.Pascal}} {{.RequestType}} `json:"{{.JSON}}"`
+{{- end}}
+}
+
+// command validates every field and reports every problem at once (EDGE).
+func (r create{{.Name.Pascal}}Request) command() (command.Create{{.Name.Pascal}}, error) {
+	var v httpx.Validation
+	var cmd command.Create{{.Name.Pascal}}
+{{- range .Fields}}
+	{{.CreateParse $.Q}}
+{{- end}}
+	return cmd, v.Err()
+}
+
+// update{{.Name.Pascal}}Request is the body of PATCH /{{.Route}}/:id.
+type update{{.Name.Pascal}}Request struct {
+{{- range .Fields}}
+	{{.Pascal}} {{.PatchType}} `json:"{{.JSON}}"`
+{{- end}}
+}
+
+// command validates the fields the body has.
+func (r update{{.Name.Pascal}}Request) command(id uuid.UUID) (command.Update{{.Name.Pascal}}, error) {
+	var v httpx.Validation
+	cmd := command.Update{{.Name.Pascal}}{ID: id}
+{{- range .Fields}}
+	{{.PatchParse $.Q}}
+{{- end}}
+	return cmd, v.Err()
+}
+

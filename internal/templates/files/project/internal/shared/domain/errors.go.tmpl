@@ -1,0 +1,48 @@
+package domain
+
+// Kind is what sort of rule an error breaks. Only the platform's error
+// writer turns it into a transport status (EDGE).
+type Kind uint8
+
+const (
+	// KindRuleViolation: the request breaks a business rule (422).
+	KindRuleViolation Kind = iota + 1
+	// KindNotFound: what was asked for does not exist (404).
+	KindNotFound
+	// KindConflict: the request conflicts with the current state (409).
+	KindConflict
+)
+
+// Error is a domain error with a stable code, such as
+// "payments.payment_not_found". Its message may be shown to the caller, so
+// it never carries secrets, provider payloads or stack details.
+type Error struct {
+	kind    Kind
+	code    string
+	message string
+}
+
+// NotFound is an error for something that does not exist.
+func NotFound(code, message string) *Error { return &Error{KindNotFound, code, message} }
+
+// Conflict is an error for a request the current state refuses.
+func Conflict(code, message string) *Error { return &Error{KindConflict, code, message} }
+
+// RuleViolation is an error for a request that breaks a business rule.
+func RuleViolation(code, message string) *Error { return &Error{KindRuleViolation, code, message} }
+
+func (e *Error) Error() string   { return e.code + ": " + e.message }
+func (e *Error) Kind() Kind      { return e.kind }
+func (e *Error) Code() string    { return e.code }
+func (e *Error) Message() string { return e.message }
+
+// Errors of the kernel's own types.
+var (
+	ErrUnsupportedCurrency = RuleViolation("currency_unsupported", "The currency is not supported")
+	ErrInvalidAmount       = RuleViolation("amount_invalid", "The amount must be decimal text such as 19.99, with no more decimal places than its currency has")
+	ErrCurrencyMismatch    = RuleViolation("currency_mismatch", "Amounts in different currencies cannot be combined")
+	ErrAmountOutOfRange    = RuleViolation("amount_out_of_range", "The amount is out of range")
+	ErrInvalidAllocation   = RuleViolation("allocation_invalid", "Only a non-negative amount splits, by non-negative ratios that sum to more than zero")
+	ErrInvalidDate         = RuleViolation("date_invalid", "The date must be written as 2006-01-02")
+	ErrOperationKeyReused  = RuleViolation("operation_key_reused", "This Idempotency-Key was already used for a different request")
+)

@@ -1,0 +1,54 @@
+package httpx
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+
+	"{{.ModulePath}}/internal/shared/application"
+)
+
+// PageQuery reads ?limit= and ?after= into a page request.
+func PageQuery(c *fiber.Ctx) (application.PageRequest, error) {
+	var v Validation
+	limit := 0
+	if s := c.Query("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > application.MaxPageLimit {
+			v.Add("limit", fmt.Sprintf("must be a whole number from 1 to %d", application.MaxPageLimit))
+		} else {
+			limit = n
+		}
+	}
+	var after *uuid.UUID
+	if s := c.Query("after"); s != "" {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			v.Add("after", "must be a UUID")
+		} else {
+			after = &id
+		}
+	}
+	return application.NewPageRequest(limit, after), v.Err()
+}
+
+// PageResponse is a page at the edge; next is the cursor for ?after=.
+type PageResponse[T any] struct {
+	Items []T     `json:"items"`
+	Next  *string `json:"next"`
+}
+
+// PageOf maps a page of views to a page of responses.
+func PageOf[V, R any](p application.Page[V], f func(V) R) PageResponse[R] {
+	out := PageResponse[R]{Items: make([]R, 0, len(p.Items))}
+	for _, item := range p.Items {
+		out.Items = append(out.Items, f(item))
+	}
+	if p.Next != nil {
+		next := p.Next.String()
+		out.Next = &next
+	}
+	return out
+}

@@ -1,0 +1,33 @@
+package http
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+
+	"{{.Import "application/query"}}"
+	"{{.Shared "platform/httpx"}}"
+	shareddomain "{{.Shared "shared/domain"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// {{.Name.Camel}}Response is a {{.Name.Words}} at the edge (MODEL).
+type {{.Name.Camel}}Response struct {
+	ID string `json:"id"`
+{{- range .Fields}}
+	{{.Pascal}} {{.ResponseType}} `json:"{{.JSON}}"`
+{{- end}}
+	CreatedAt time.Time `json:"{{.JSON "createdAt"}}"`
+	UpdatedAt time.Time `json:"{{.JSON "updatedAt"}}"`
+}
+
+func {{.Name.Camel}}ResponseFrom(v query.{{.Name.Pascal}}View) {{.Name.Camel}}Response {
+	return {{.Name.Camel}}Response{
+		ID: v.{{.KeyGetter}}.String(),
+{{- range .Fields}}
+		{{.Pascal}}: {{.ToResponse $.Q (print "v." .Pascal)}},
+{{- end}}
+		CreatedAt: v.CreatedAt,
+		UpdatedAt: v.UpdatedAt,
+	}
+}

@@ -1,0 +1,30 @@
+-- +goose Up
+-- Operation receipts: each operation applies once per key (EFFECT).
+CREATE TABLE operation_receipts (
+    operation_key UUID PRIMARY KEY,
+    operation TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    result JSONB,
+    recorded_at TIMESTAMPTZ NOT NULL
+);
+
+-- Outbox: messages that must leave the service, stored with their change (EFFECT).
+CREATE TABLE outbox_messages (
+    id UUID PRIMARY KEY,
+    name TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    occurred_at TIMESTAMPTZ NOT NULL,
+    correlation_id UUID NOT NULL,
+    causation_id UUID,
+    operation_key UUID,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL,
+    delivered_at TIMESTAMPTZ,
+    last_error TEXT
+);
+
+CREATE INDEX outbox_messages_due_idx ON outbox_messages (next_attempt_at) WHERE delivered_at IS NULL;
+
+-- +goose Down
+DROP TABLE outbox_messages;
+DROP TABLE operation_receipts;

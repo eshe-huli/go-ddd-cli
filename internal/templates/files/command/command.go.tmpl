@@ -1,0 +1,18 @@
+package command
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+
+	shareddomain "{{.Shared "shared/domain"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// {{.Command.Pascal}} asks to {{.Method.Words}} a {{.Name.Words}}.
+type {{.Command.Pascal}} struct {
+	ID uuid.UUID // the ID callers know the {{.Name.Words}} by
+{{- range .Fields}}
+	{{.Pascal}} {{.GoType $.Q}}
+{{- end}}
+}

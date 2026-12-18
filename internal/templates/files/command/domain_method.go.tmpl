@@ -1,0 +1,31 @@
+{{- $v := .Recv -}}
+package {{.Pkg}}
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+
+	shareddomain "{{.Shared "shared/domain"}}"
+)
+
+// {{.NotWritten}} refuses {{.Method.Pascal}} until its rule is written.
+var {{.NotWritten}} = shareddomain.RuleViolation("{{.Code (print .Method.Snake "_not_written")}}", "{{.Method.Sentence}} is not written yet")
+
+// {{.Method.Pascal}} is the {{.Method.Words}} rule (METHOD). Write it: check what must
+// be true and return the domain error that says why not, change the state,
+// set {{$v}}.updatedAt, then {{$v}}.Record({{.Fact.Pascal}}{...}). Until then it refuses.
+func ({{$v}} *{{.Name.Pascal}}) {{.Method.Pascal}}({{range .Fields}}{{.Camel}} {{.GoType ""}}, {{end}}now time.Time) error {
+	return {{.NotWritten}}
+}
+
+// {{.Fact.Pascal}} is recorded when a {{.Name.Words}} is {{.Fact.Words}}.
+type {{.Fact.Pascal}} struct {
+	{{.Name.Pascal}}ID uuid.UUID
+{{- range .Fields}}
+	{{.Pascal}} {{.GoType ""}}
+{{- end}}
+	OccurredAt time.Time
+}
+
+func ({{.Fact.Pascal}}) EventName() string { return "{{.EventName}}" }

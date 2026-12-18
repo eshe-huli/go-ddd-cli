@@ -1,0 +1,13 @@
+package httpx
+
+import "{{.ModulePath}}/internal/shared/domain"
+
+// Money is an amount at the edge: exact decimal text and an ISO 4217 code,
+// such as {"amount": "19.99", "currency": "USD"}. Never a JSON number.
+type Money struct {
+	Amount   string `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+// MoneyFrom is the wire form of an amount.
+func MoneyFrom(m domain.Money) Money { return Money{Amount: m.Decimal(), Currency: string(m.Currency())} }

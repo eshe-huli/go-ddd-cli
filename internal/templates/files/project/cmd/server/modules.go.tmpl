@@ -1,0 +1,19 @@
+package main
+
+import (
+	"{{.ModulePath}}/internal/platform"
+	"{{.ModulePath}}/internal/platform/httpx"
+	// go-ddd:imports (go-ddd generate module adds module imports above this line)
+)
+
+// module is what the server needs from each module.
+type module interface {
+	Routes(httpx.Routes)
+}
+
+// modules are the service's modules, composed on the kernel (SHAPE).
+func modules(k *platform.Kernel) []module {
+	return []module{
+		// go-ddd:modules (go-ddd generate module adds modules above this line)
+	}
+}

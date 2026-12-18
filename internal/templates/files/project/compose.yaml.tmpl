@@ -1,0 +1,10 @@
+# Local Postgres for development: docker compose up -d postgres
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: {{.DBName}}
+    ports:
+      - "5432:5432"

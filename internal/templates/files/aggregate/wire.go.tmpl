@@ -1,0 +1,24 @@
+package {{.Module.Lower}}
+
+import (
+	"{{.Import "application/command"}}"
+	"{{.Import "application/query"}}"
+	"{{.Import "infrastructure/persistence"}}"
+	transporthttp "{{.Import "transport/http"}}"
+	"{{.Shared "platform"}}"
+	"{{.Shared "platform/httpx"}}"
+)
+
+// {{.Wire}} composes the {{.Name.Words}} slice: storage, handlers and routes (SHAPE).
+func {{.Wire}}(r httpx.Routes, k *platform.Kernel) {
+	repo := persistence.New{{.Name.Pascal}}Repository(k.DB)
+	reader := persistence.New{{.Name.Pascal}}Reader(k.DB)
+	transporthttp.New{{.Name.Pascal}}Handlers(
+		command.NewCreate{{.Name.Pascal}}Handler(k.UnitOfWork, k.Receipts, k.Keys, k.Bus, k.IDs, k.Clock, repo),
+		command.NewUpdate{{.Name.Pascal}}Handler(k.UnitOfWork, k.Receipts, k.Keys, k.Bus, k.Clock, repo),
+		command.NewArchive{{.Name.Pascal}}Handler(k.UnitOfWork, k.Receipts, k.Keys, k.Bus, k.Clock, repo),
+		query.NewGet{{.Name.Pascal}}Handler(reader),
+		query.NewList{{.Plural.Pascal}}Handler(reader),
+	).Routes(r)
+	// go-ddd:commands (go-ddd generate command adds {{.Name.Words}} commands above this line)
+}

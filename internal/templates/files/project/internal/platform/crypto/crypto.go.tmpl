@@ -1,0 +1,66 @@
+// Package crypto makes secrets and operation keys (EDGE, EFFECT).
+package crypto
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+
+	"github.com/google/uuid"
+
+	"{{.ModulePath}}/internal/shared/domain"
+)
+
+// operationKeyNamespace is this service's UUIDv5 namespace for operation
+// keys, generated once with the service. Never change it: every stored key
+// and receipt depends on it.
+var operationKeyNamespace = uuid.MustParse("{{.Namespace}}")
+
+// OperationKeys derives keys as UUIDv5 of the operation, the mode and the
+// business key: the same inputs give the same key on every attempt, and
+// providers that require a UUID accept it.
+type OperationKeys struct{}
+
+func (OperationKeys) KeyFor(operation string, mode domain.Mode, businessKey ...string) (uuid.UUID, error) {
+	if operation == "" || len(businessKey) == 0 || !mode.Valid() {
+		return uuid.Nil, errors.New("an operation key needs the operation, a mode and at least one business field")
+	}
+	for _, part := range businessKey {
+		if part == "" {
+			return uuid.Nil, errors.New("an operation key's business fields cannot be empty")
+		}
+	}
+	var name bytes.Buffer
+	enc := json.NewEncoder(&name)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(append([]string{operation, string(mode)}, businessKey...)); err != nil {
+		return uuid.Nil, err
+	}
+	return uuid.NewSHA1(operationKeyNamespace, bytes.TrimSuffix(name.Bytes(), []byte("\n"))), nil
+}
+
+// Secrets makes secrets from 32 random bytes and stores only their SHA-256.
+type Secrets struct{}
+
+func (Secrets) New() (string, string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", "", err
+	}
+	s := base64.RawURLEncoding.EncodeToString(b)
+	return s, hash(s), nil
+}
+
+func (Secrets) Matches(secret, stored string) bool {
+	return subtle.ConstantTimeCompare([]byte(hash(secret)), []byte(stored)) == 1
+}
+
+func hash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}

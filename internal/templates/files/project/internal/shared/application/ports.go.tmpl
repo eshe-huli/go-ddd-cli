@@ -1,0 +1,102 @@
+package application
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+
+	"{{.ModulePath}}/internal/shared/domain"
+)
+
+// Clock is the time (EDGE): application and domain code never call time.Now.
+type Clock interface {
+	Now() time.Time
+}
+
+// IDs makes identifiers by kind.
+type IDs interface {
+	NewAggregateID() uuid.UUID   // UUIDv7: time-ordered, internal, never shared
+	NewEventID() uuid.UUID       // UUIDv7
+	NewOutboxID() uuid.UUID      // UUIDv7
+	NewPublicID() uuid.UUID      // UUIDv4: shareable, reveals no time
+	NewCorrelationID() uuid.UUID // UUIDv4
+}
+
+// Secrets makes and checks secrets such as API keys and webhook secrets: 32
+// random bytes, handed out once and stored hashed. A UUID is never a secret.
+type Secrets interface {
+	New() (secret, hash string, err error)
+	Matches(secret, hash string) bool
+}
+
+// OperationKeys derives an operation's key from its business fields: the
+// same inputs give the same key on every attempt (EFFECT).
+type OperationKeys interface {
+	KeyFor(operation string, mode domain.Mode, businessKey ...string) (uuid.UUID, error)
+}
+
+// UnitOfWork runs work in one transaction: the change, its receipt and its
+// outbox rows commit together or not at all (EFFECT).
+type UnitOfWork interface {
+	Do(ctx context.Context, work func(ctx context.Context) error) error
+}
+
+// EventBus publishes the events of a change to the module's subscribers
+// once the unit of work commits, with IDs, correlation and causation (EVENT).
+type EventBus interface {
+	Publish(ctx context.Context, ec ExecutionContext, events ...domain.Event) error
+}
+
+// OutboxMessage is a message that must leave the service, stored with the
+// state that caused it (EFFECT). It stays until the receiver has it.
+type OutboxMessage struct {
+	ID            uuid.UUID // from IDs.NewOutboxID
+	Name          string    // the published contract and version, such as payments.payment-captured.v1
+	Payload       any       // the contract, encoded as JSON
+	OccurredAt    time.Time
+	CorrelationID uuid.UUID
+	CausationID   *uuid.UUID
+	OperationKey  *uuid.UUID // set when the message is one lane of a handoff, shared with the HTTP lane
+}
+
+// Outbox adds messages inside the current unit of work.
+type Outbox interface {
+	Add(ctx context.Context, messages ...OutboxMessage) error
+}
+
+// OperationClaim names one operation: its key, its name and a fingerprint
+// of what was asked.
+type OperationClaim struct {
+	Key         uuid.UUID
+	Operation   string
+	Fingerprint string
+}
+
+// OperationReceipt is what an earlier attempt recorded.
+type OperationReceipt struct {
+	Operation   string
+	Fingerprint string
+	Result      json.RawMessage
+}
+
+// ReceiptStore records operations inside the unit of work that applies them.
+type ReceiptStore interface {
+	// Claim records the claim, or returns the receipt of an earlier attempt.
+	Claim(ctx context.Context, claim OperationClaim) (*OperationReceipt, error)
+	// Complete stores the result of the attempt that claimed the key.
+	Complete(ctx context.Context, key uuid.UUID, result json.RawMessage) error
+}
+
+// PermissionDecision is a permission checker's answer.
+type PermissionDecision struct {
+	Allowed   bool
+	Reference string // what granted it, for the audit record
+}
+
+// PermissionChecker decides whether the caller holds a permission (INTENT).
+// Any doubt is a refusal.
+type PermissionChecker interface {
+	Check(ctx context.Context, ec ExecutionContext, permission string) (PermissionDecision, error)
+}

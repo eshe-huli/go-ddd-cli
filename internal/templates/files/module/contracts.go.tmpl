@@ -1,0 +1,10 @@
+package {{.Lower}}
+
+// This file is the module's door (SHAPE). Other modules use only what is
+// declared here: versioned events it publishes, such as
+//
+//	// PaymentCapturedV1 is published as {{.Kebab}}.payment-captured.v1.
+//	type PaymentCapturedV1 struct { ... }
+//
+// and the interfaces other modules call in process. Everything under
+// domain/, application/, transport/ and infrastructure/ stays private.

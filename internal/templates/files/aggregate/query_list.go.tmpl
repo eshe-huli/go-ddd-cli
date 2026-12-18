@@ -1,0 +1,27 @@
+package query
+
+import (
+	"context"
+
+	"{{.Shared "shared/application"}}"
+)
+
+// List{{.Plural.Pascal}} asks for a page of {{.Plural.Words}}.
+type List{{.Plural.Pascal}} struct {
+	Page application.PageRequest
+}
+
+// List{{.Plural.Pascal}}Handler answers List{{.Plural.Pascal}}.
+type List{{.Plural.Pascal}}Handler struct {
+	reader {{.Name.Pascal}}Reader
+}
+
+// NewList{{.Plural.Pascal}}Handler builds the handler.
+func NewList{{.Plural.Pascal}}Handler(reader {{.Name.Pascal}}Reader) *List{{.Plural.Pascal}}Handler {
+	return &List{{.Plural.Pascal}}Handler{reader: reader}
+}
+
+// Handle returns one page.
+func (h *List{{.Plural.Pascal}}Handler) Handle(ctx context.Context, q List{{.Plural.Pascal}}, ec application.ExecutionContext) (application.Page[{{.Name.Pascal}}View], error) {
+	return h.reader.List(ctx, q.Page)
+}

@@ -1,0 +1,93 @@
+// Command server runs {{.Name}}: settings validated at boot, migrations
+// applied, the platform kernel built and each module composed explicitly.
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"{{.ModulePath}}/internal/platform"
+	"{{.ModulePath}}/internal/platform/auth"
+	"{{.ModulePath}}/internal/platform/config"
+	"{{.ModulePath}}/internal/platform/database"
+	"{{.ModulePath}}/internal/platform/health"
+	"{{.ModulePath}}/internal/platform/httpx"
+	"{{.ModulePath}}/internal/platform/migrate"
+	"{{.ModulePath}}/internal/platform/observability"
+	"{{.ModulePath}}/internal/shared/application"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("service stopped", "error", err.Error())
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	log := observability.NewLogger(cfg.LogLevel)
+	slog.SetDefault(log)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	db, err := database.Open(ctx, cfg.Database)
+	if err != nil {
+		return err
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		defer sqlDB.Close()
+	}
+	if err := migrate.Up(ctx, db, log); err != nil {
+		return err
+	}
+
+	authenticator, err := newAuthenticator(ctx, cfg.Auth)
+	if err != nil {
+		return err
+	}
+	k := platform.NewKernel(db, newPermissionChecker(cfg.Auth), log)
+
+	app := httpx.NewServer(cfg.HTTP, log, k.IDs)
+	health.Register(app, db)
+	api := httpx.NewRoutes(app.Group("/api/v1", auth.Middleware(authenticator)), k.Permissions)
+	for _, m := range modules(k) {
+		m.Routes(api)
+	}
+
+	// Outbox messages wait until a transport is bound here (EVENT):
+	//   go eventbackbone.NewRelay(db, <transport>, k.Clock, log).Run(ctx)
+
+	listening := make(chan error, 1)
+	go func() { listening <- app.Listen(cfg.HTTP.Addr) }()
+	log.Info("service started", "env", string(cfg.Env), "addr", cfg.HTTP.Addr,
+		"auth", string(cfg.Auth.Mode), "permissions", string(cfg.Auth.Permissions))
+	select {
+	case err := <-listening:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	return app.ShutdownWithTimeout(cfg.ShutdownTimeout)
+}
+
+func newAuthenticator(ctx context.Context, cfg config.Auth) (auth.Authenticator, error) {
+	if cfg.Mode == config.AuthLocal {
+		return auth.NewLocal(cfg.LocalPrincipal, cfg.LocalRoles), nil
+	}
+	return auth.NewOIDC(ctx, cfg.OIDCIssuer, cfg.OIDCAudience, cfg.RolesClaim)
+}
+
+func newPermissionChecker(cfg config.Auth) application.PermissionChecker {
+	if cfg.Permissions == config.PermissionsRoles {
+		return auth.NewRoleTable(auth.Grants)
+	}
+	return auth.DenyAll{}
+}

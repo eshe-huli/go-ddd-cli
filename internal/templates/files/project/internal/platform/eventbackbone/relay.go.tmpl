@@ -1,0 +1,106 @@
+package eventbackbone
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"{{.ModulePath}}/internal/shared/application"
+)
+
+// Message is an outbox message on its way to a receiver.
+type Message struct {
+	ID            uuid.UUID
+	Name          string
+	Payload       json.RawMessage
+	OccurredAt    time.Time
+	CorrelationID uuid.UUID
+	CausationID   *uuid.UUID
+	OperationKey  *uuid.UUID
+}
+
+// Transport delivers one message (PORT). Receivers deduplicate by the
+// message ID, so delivering again after an unknown outcome is safe.
+type Transport interface {
+	Deliver(ctx context.Context, m Message) error
+}
+
+// Relay delivers due outbox messages through the transport and keeps each
+// until it is delivered, retrying with backoff. Several instances can run:
+// each claims rows with FOR UPDATE SKIP LOCKED.
+type Relay struct {
+	db        *gorm.DB
+	transport Transport
+	clock     application.Clock
+	log       *slog.Logger
+	interval  time.Duration
+	batch     int
+}
+
+// NewRelay delivers through transport every second, 100 messages at a time.
+func NewRelay(db *gorm.DB, transport Transport, clock application.Clock, log *slog.Logger) *Relay {
+	return &Relay{db: db, transport: transport, clock: clock, log: log, interval: time.Second, batch: 100}
+}
+
+// Run delivers until ctx ends.
+func (r *Relay) Run(ctx context.Context) {
+	t := time.NewTicker(r.interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := r.deliverDue(ctx); err != nil && ctx.Err() == nil {
+				r.log.Error("outbox relay failed", "error", err)
+			}
+		}
+	}
+}
+
+func (r *Relay) deliverDue(ctx context.Context) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := r.clock.Now()
+		var due []outboxRecord
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+			Where("delivered_at IS NULL AND next_attempt_at <= ?", now).
+			Order("id").Limit(r.batch).Find(&due).Error
+		if err != nil {
+			return err
+		}
+		for _, rec := range due {
+			dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			err := r.transport.Deliver(dctx, Message{
+				ID: rec.ID, Name: rec.Name, Payload: json.RawMessage(rec.Payload), OccurredAt: rec.OccurredAt,
+				CorrelationID: rec.CorrelationID, CausationID: rec.CausationID, OperationKey: rec.OperationKey,
+			})
+			cancel()
+			update := map[string]any{"attempts": rec.Attempts + 1}
+			if err == nil {
+				update["delivered_at"], update["last_error"] = now, nil
+			} else {
+				msg := err.Error()
+				if len(msg) > 500 {
+					msg = msg[:500]
+				}
+				update["next_attempt_at"], update["last_error"] = now.Add(backoff(rec.Attempts+1)), msg
+				r.log.Warn("outbox delivery failed", "message_id", rec.ID.String(), "name", rec.Name, "attempts", rec.Attempts+1)
+			}
+			if err := tx.Model(&outboxRecord{}).Where("id = ?", rec.ID).Updates(update).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// backoff doubles from 2s up to 15 minutes.
+func backoff(attempts int) time.Duration {
+	d := time.Second << min(attempts, 10)
+	return min(d, 15*time.Minute)
+}

@@ -1,0 +1,71 @@
+// Package operations stores operation receipts in Postgres (EFFECT).
+package operations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"{{.ModulePath}}/internal/platform/database"
+	"{{.ModulePath}}/internal/shared/application"
+)
+
+type receiptRecord struct {
+	OperationKey uuid.UUID `gorm:"column:operation_key;type:uuid;primaryKey"`
+	Operation    string    `gorm:"column:operation"`
+	Fingerprint  string    `gorm:"column:fingerprint"`
+	Result       *string   `gorm:"column:result;type:jsonb"`
+	RecordedAt   time.Time `gorm:"column:recorded_at"`
+}
+
+func (receiptRecord) TableName() string { return "operation_receipts" }
+
+var errOutsideUnitOfWork = errors.New("operation receipts are claimed inside a unit of work")
+
+// Store keeps receipts. The claim inserts the key in the caller's
+// transaction: a concurrent attempt with the same key waits for it to
+// commit, then reads its result instead of running the work twice.
+type Store struct {
+	db    *gorm.DB
+	clock application.Clock
+}
+
+// NewStore keeps receipts in db.
+func NewStore(db *gorm.DB, clock application.Clock) *Store { return &Store{db: db, clock: clock} }
+
+func (s *Store) Claim(ctx context.Context, claim application.OperationClaim) (*application.OperationReceipt, error) {
+	if !database.InTransaction(ctx) {
+		return nil, errOutsideUnitOfWork
+	}
+	tx := database.Conn(ctx, s.db)
+	res := tx.Exec(`INSERT INTO operation_receipts (operation_key, operation, fingerprint, recorded_at)
+		VALUES (?, ?, ?, ?) ON CONFLICT (operation_key) DO NOTHING`,
+		claim.Key, claim.Operation, claim.Fingerprint, s.clock.Now())
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 1 {
+		return nil, nil
+	}
+	var rec receiptRecord
+	if err := tx.Where("operation_key = ?", claim.Key).Take(&rec).Error; err != nil {
+		return nil, err
+	}
+	out := &application.OperationReceipt{Operation: rec.Operation, Fingerprint: rec.Fingerprint}
+	if rec.Result != nil {
+		out.Result = json.RawMessage(*rec.Result)
+	}
+	return out, nil
+}
+
+func (s *Store) Complete(ctx context.Context, key uuid.UUID, result json.RawMessage) error {
+	if !database.InTransaction(ctx) {
+		return errOutsideUnitOfWork
+	}
+	return database.Conn(ctx, s.db).
+		Exec(`UPDATE operation_receipts SET result = ? WHERE operation_key = ?`, string(result), key).Error
+}

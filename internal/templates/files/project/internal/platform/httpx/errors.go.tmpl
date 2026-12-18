@@ -1,0 +1,94 @@
+package httpx
+
+import (
+	"errors"
+	"log/slog"
+	"strings"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/utils"
+
+	"{{.ModulePath}}/internal/shared/domain"
+)
+
+// FieldProblem is what is wrong with one field of a request.
+type FieldProblem struct {
+	Field   string `json:"field"`
+	Problem string `json:"problem"`
+}
+
+// RequestError is a refusal the edge makes before the application runs.
+type RequestError struct {
+	Status  int
+	Code    string
+	Message string
+	Details []FieldProblem
+}
+
+func (e *RequestError) Error() string { return e.Code + ": " + e.Message }
+
+// BadRequest refuses a request that cannot be read or is not valid (400).
+func BadRequest(code, message string, details ...FieldProblem) *RequestError {
+	return &RequestError{Status: fiber.StatusBadRequest, Code: code, Message: message, Details: details}
+}
+
+// Unauthorized refuses a caller who could not be verified (401).
+func Unauthorized() *RequestError {
+	return &RequestError{Status: fiber.StatusUnauthorized, Code: "unauthenticated", Message: "Sign in to call this API"}
+}
+
+// Forbidden refuses a caller who lacks the route's permission (403).
+func Forbidden() *RequestError {
+	return &RequestError{Status: fiber.StatusForbidden, Code: "forbidden", Message: "You do not have permission to do this"}
+}
+
+type failure struct {
+	Code    string         `json:"code"`
+	Message string         `json:"message"`
+	Details []FieldProblem `json:"details,omitempty"`
+}
+
+// ErrorWriter is the one place an error becomes an HTTP answer (EDGE).
+// Domain errors keep their code and message; anything unexpected is logged
+// here and answered with a generic message, never its own text.
+func ErrorWriter(log *slog.Logger) fiber.ErrorHandler {
+	return func(c *fiber.Ctx, err error) error {
+		status, body := describe(err)
+		if status >= fiber.StatusInternalServerError {
+			log.Error("request failed", "method", c.Method(), "route", c.Route().Path,
+				"correlation_id", CorrelationID(c).String(), "error", err)
+		}
+		return c.Status(status).JSON(fiber.Map{"error": body})
+	}
+}
+
+func describe(err error) (int, failure) {
+	var de *domain.Error
+	if errors.As(err, &de) {
+		status := fiber.StatusUnprocessableEntity
+		switch de.Kind() {
+		case domain.KindNotFound:
+			status = fiber.StatusNotFound
+		case domain.KindConflict:
+			status = fiber.StatusConflict
+		}
+		return status, failure{Code: de.Code(), Message: de.Message()}
+	}
+	var re *RequestError
+	if errors.As(err, &re) {
+		return re.Status, failure{Code: re.Code, Message: re.Message, Details: re.Details}
+	}
+	var fe *fiber.Error
+	if errors.As(err, &fe) && fe.Code < fiber.StatusInternalServerError {
+		message := statusMessage(fe.Code)
+		return fe.Code, failure{Code: strings.ReplaceAll(strings.ToLower(message), " ", "_"), Message: message}
+	}
+	return fiber.StatusInternalServerError, failure{Code: "internal_error", Message: "Something went wrong; try again later"}
+}
+
+func statusMessage(code int) string {
+	if s := utils.StatusMessage(code); s != "" {
+		return s
+	}
+	return "Request refused"
+}

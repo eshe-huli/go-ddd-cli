@@ -1,0 +1,67 @@
+package httpx
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+)
+
+// DecodeStrict reads one JSON object into dst and refuses unknown fields,
+// wrong types and trailing data (EDGE). The body limit is the server's.
+func DecodeStrict(c *fiber.Ctx, dst any) error {
+	if !strings.HasPrefix(c.Get(fiber.HeaderContentType), fiber.MIMEApplicationJSON) {
+		return &RequestError{Status: fiber.StatusUnsupportedMediaType, Code: "unsupported_media_type", Message: "Send the body as application/json"}
+	}
+	return decode(c.Body(), dst)
+}
+
+// DecodeOptional is DecodeStrict for bodies a caller may leave out.
+func DecodeOptional(c *fiber.Ctx, dst any) error {
+	if len(bytes.TrimSpace(c.Body())) == 0 {
+		return nil
+	}
+	return DecodeStrict(c, dst)
+}
+
+func decode(body []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return BadRequest("invalid_body", describeJSON(err))
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return BadRequest("invalid_body", "Send exactly one JSON object")
+	}
+	return nil
+}
+
+func describeJSON(err error) string {
+	var typeErr *json.UnmarshalTypeError
+	var syntaxErr *json.SyntaxError
+	switch {
+	case errors.As(err, &typeErr) && typeErr.Field != "":
+		return fmt.Sprintf("Field %q has the wrong type", typeErr.Field)
+	case errors.As(err, &syntaxErr):
+		return fmt.Sprintf("The body is not valid JSON (at byte %d)", syntaxErr.Offset)
+	case errors.Is(err, io.EOF):
+		return "The body is empty"
+	case strings.HasPrefix(err.Error(), "json: unknown field "):
+		return "Unknown field " + strings.TrimPrefix(err.Error(), "json: unknown field ")
+	}
+	return "The body could not be read"
+}
+
+// PathID reads a UUID route parameter.
+func PathID(c *fiber.Ctx, name string) (uuid.UUID, error) {
+	id, err := uuid.Parse(c.Params(name))
+	if err != nil {
+		return uuid.Nil, BadRequest("invalid_request", "The request is not valid", FieldProblem{Field: name, Problem: "must be a UUID"})
+	}
+	return id, nil
+}

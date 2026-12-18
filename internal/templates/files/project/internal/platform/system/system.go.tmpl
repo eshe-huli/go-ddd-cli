@@ -1,0 +1,23 @@
+// Package system holds the clock and the identifier generator (EDGE).
+package system
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Clock is the system clock, in UTC to the microsecond Postgres keeps.
+type Clock struct{}
+
+func (Clock) Now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+
+// IDs makes identifiers by kind: UUIDv7 for what is stored and ordered,
+// UUIDv4 for what is shared.
+type IDs struct{}
+
+func (IDs) NewAggregateID() uuid.UUID   { return uuid.Must(uuid.NewV7()) }
+func (IDs) NewEventID() uuid.UUID       { return uuid.Must(uuid.NewV7()) }
+func (IDs) NewOutboxID() uuid.UUID      { return uuid.Must(uuid.NewV7()) }
+func (IDs) NewPublicID() uuid.UUID      { return uuid.Must(uuid.NewRandom()) }
+func (IDs) NewCorrelationID() uuid.UUID { return uuid.Must(uuid.NewRandom()) }

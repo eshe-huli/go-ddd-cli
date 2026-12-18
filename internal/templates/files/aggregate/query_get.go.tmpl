@@ -1,0 +1,29 @@
+package query
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+
+	"{{.Shared "shared/application"}}"
+)
+
+// Get{{.Name.Pascal}} asks for one {{.Name.Words}}.
+type Get{{.Name.Pascal}} struct {
+	ID uuid.UUID // the ID callers know the {{.Name.Words}} by
+}
+
+// Get{{.Name.Pascal}}Handler answers Get{{.Name.Pascal}}.
+type Get{{.Name.Pascal}}Handler struct {
+	reader {{.Name.Pascal}}Reader
+}
+
+// NewGet{{.Name.Pascal}}Handler builds the handler.
+func NewGet{{.Name.Pascal}}Handler(reader {{.Name.Pascal}}Reader) *Get{{.Name.Pascal}}Handler {
+	return &Get{{.Name.Pascal}}Handler{reader: reader}
+}
+
+// Handle returns the {{.Name.Words}}.
+func (h *Get{{.Name.Pascal}}Handler) Handle(ctx context.Context, q Get{{.Name.Pascal}}, ec application.ExecutionContext) ({{.Name.Pascal}}View, error) {
+	return h.reader.Get(ctx, q.ID)
+}

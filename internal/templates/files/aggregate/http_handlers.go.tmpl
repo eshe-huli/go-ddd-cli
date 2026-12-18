@@ -1,0 +1,141 @@
+package http
+
+import (
+	"strings"
+
+	"github.com/gofiber/fiber/v2"
+
+	"{{.Import "application/command"}}"
+	"{{.Import "application/query"}}"
+	"{{.Shared "platform/httpx"}}"
+)
+
+// {{.Name.Pascal}}Handlers serve /{{.Route}}.
+type {{.Name.Pascal}}Handlers struct {
+	create  *command.Create{{.Name.Pascal}}Handler
+	update  *command.Update{{.Name.Pascal}}Handler
+	archive *command.Archive{{.Name.Pascal}}Handler
+	get     *query.Get{{.Name.Pascal}}Handler
+	list    *query.List{{.Plural.Pascal}}Handler
+}
+
+// New{{.Name.Pascal}}Handlers builds the handlers.
+func New{{.Name.Pascal}}Handlers(create *command.Create{{.Name.Pascal}}Handler, update *command.Update{{.Name.Pascal}}Handler,
+	archive *command.Archive{{.Name.Pascal}}Handler, get *query.Get{{.Name.Pascal}}Handler, list *query.List{{.Plural.Pascal}}Handler) *{{.Name.Pascal}}Handlers {
+	return &{{.Name.Pascal}}Handlers{create: create, update: update, archive: archive, get: get, list: list}
+}
+
+// Routes adds the routes, each with its permission (INTENT).
+func (h *{{.Name.Pascal}}Handlers) Routes(r httpx.Routes) {
+	g := r.Group("/{{.Route}}")
+	g.Post("/", "{{.Perm "create"}}", h.Create)
+	g.Get("/", "{{.Perm "read"}}", h.List)
+	g.Get("/:id", "{{.Perm "read"}}", h.Get)
+	g.Patch("/:id", "{{.Perm "update"}}", h.Update)
+	g.Delete("/:id", "{{.Perm "archive"}}", h.Archive)
+}
+
+// Create handles POST /{{.Route}}: 201 with the {{.Name.Words}} and its Location.
+// Send an Idempotency-Key to retry safely.
+func (h *{{.Name.Pascal}}Handlers) Create(c *fiber.Ctx) error {
+	ec, err := httpx.Execution(c)
+	if err != nil {
+		return err
+	}
+	var req create{{.Name.Pascal}}Request
+	if err := httpx.DecodeStrict(c, &req); err != nil {
+		return err
+	}
+	cmd, err := req.command()
+	if err != nil {
+		return err
+	}
+	created, err := h.create.Handle(c.UserContext(), cmd, ec)
+	if err != nil {
+		return err
+	}
+	view, err := h.get.Handle(c.UserContext(), query.Get{{.Name.Pascal}}{ID: created.ID}, ec)
+	if err != nil {
+		return err
+	}
+	c.Location(strings.TrimSuffix(c.Path(), "/") + "/" + created.ID.String())
+	return c.Status(fiber.StatusCreated).JSON({{.Name.Camel}}ResponseFrom(view))
+}
+
+// List handles GET /{{.Route}}?limit=&after=.
+func (h *{{.Name.Pascal}}Handlers) List(c *fiber.Ctx) error {
+	ec, err := httpx.Execution(c)
+	if err != nil {
+		return err
+	}
+	page, err := httpx.PageQuery(c)
+	if err != nil {
+		return err
+	}
+	res, err := h.list.Handle(c.UserContext(), query.List{{.Plural.Pascal}}{Page: page}, ec)
+	if err != nil {
+		return err
+	}
+	return c.JSON(httpx.PageOf(res, {{.Name.Camel}}ResponseFrom))
+}
+
+// Get handles GET /{{.Route}}/:id.
+func (h *{{.Name.Pascal}}Handlers) Get(c *fiber.Ctx) error {
+	ec, err := httpx.Execution(c)
+	if err != nil {
+		return err
+	}
+	id, err := httpx.PathID(c, "id")
+	if err != nil {
+		return err
+	}
+	view, err := h.get.Handle(c.UserContext(), query.Get{{.Name.Pascal}}{ID: id}, ec)
+	if err != nil {
+		return err
+	}
+	return c.JSON({{.Name.Camel}}ResponseFrom(view))
+}
+
+// Update handles PATCH /{{.Route}}/:id: fields left out stay, null clears an optional one.
+func (h *{{.Name.Pascal}}Handlers) Update(c *fiber.Ctx) error {
+	ec, err := httpx.Execution(c)
+	if err != nil {
+		return err
+	}
+	id, err := httpx.PathID(c, "id")
+	if err != nil {
+		return err
+	}
+	var req update{{.Name.Pascal}}Request
+	if err := httpx.DecodeStrict(c, &req); err != nil {
+		return err
+	}
+	cmd, err := req.command(id)
+	if err != nil {
+		return err
+	}
+	if err := h.update.Handle(c.UserContext(), cmd, ec); err != nil {
+		return err
+	}
+	view, err := h.get.Handle(c.UserContext(), query.Get{{.Name.Pascal}}{ID: id}, ec)
+	if err != nil {
+		return err
+	}
+	return c.JSON({{.Name.Camel}}ResponseFrom(view))
+}
+
+// Archive handles DELETE /{{.Route}}/:id: 204 once archived.
+func (h *{{.Name.Pascal}}Handlers) Archive(c *fiber.Ctx) error {
+	ec, err := httpx.Execution(c)
+	if err != nil {
+		return err
+	}
+	id, err := httpx.PathID(c, "id")
+	if err != nil {
+		return err
+	}
+	if err := h.archive.Handle(c.UserContext(), command.Archive{{.Name.Pascal}}{ID: id}, ec); err != nil {
+		return err
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}

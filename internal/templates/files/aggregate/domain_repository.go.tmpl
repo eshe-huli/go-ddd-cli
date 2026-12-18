@@ -1,0 +1,23 @@
+package {{.Pkg}}
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+)
+
+// Repository stores {{.Plural.Words}} (PORT). Inside a unit of work it uses that
+// unit's transaction.
+type Repository interface {
+	// Add stores a new {{.Name.Words}}.{{if .HasUnique}} It returns ErrDuplicate when a unique value is taken.{{end}}
+	Add(ctx context.Context, {{.Recv}} *{{.Name.Pascal}}) error
+	// Get returns the live {{.Name.Words}} with this ID, or ErrNotFound.
+	Get(ctx context.Context, id uuid.UUID) (*{{.Name.Pascal}}, error)
+{{- if .PublicID}}
+	// GetByPublicID returns the live {{.Name.Words}} callers know by publicID, or ErrNotFound.
+	GetByPublicID(ctx context.Context, publicID uuid.UUID) (*{{.Name.Pascal}}, error)
+{{- end}}
+	// Save stores the changes of a {{.Name.Words}} read in this unit of work,
+	// or returns ErrChangedConcurrently when another write got there first.
+	Save(ctx context.Context, {{.Recv}} *{{.Name.Pascal}}) error
+}

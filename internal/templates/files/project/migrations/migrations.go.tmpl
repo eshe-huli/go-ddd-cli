@@ -1,0 +1,11 @@
+// Package migrations holds the schema, applied in order at boot. Never edit
+// a migration that ran anywhere: add a new one (expand, backfill, switch,
+// then contract), so old and new code run side by side during a deploy.
+package migrations
+
+import "embed"
+
+// FS holds every migration.
+//
+//go:embed *.sql
+var FS embed.FS

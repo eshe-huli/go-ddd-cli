@@ -1,0 +1,141 @@
+// Package auth verifies callers and decides route permissions (EDGE,
+// INTENT). Every route under the API needs a verified caller; every route
+// names a permission the checker must grant. Any doubt is a refusal.
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/gofiber/fiber/v2"
+
+	"{{.ModulePath}}/internal/platform/httpx"
+	"{{.ModulePath}}/internal/shared/application"
+	"{{.ModulePath}}/internal/shared/domain"
+)
+
+// ErrUnauthenticated means the caller could not be verified.
+var ErrUnauthenticated = errors.New("unauthenticated")
+
+// Authenticator verifies the caller from the Authorization header.
+type Authenticator interface {
+	Authenticate(ctx context.Context, authorization string) (application.Principal, error)
+}
+
+// Middleware verifies every request under it and hands the caller to the
+// platform; a request it cannot verify gets 401.
+func Middleware(a Authenticator) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		p, err := a.Authenticate(c.UserContext(), c.Get(fiber.HeaderAuthorization))
+		if errors.Is(err, ErrUnauthenticated) {
+			return httpx.Unauthorized()
+		}
+		if err != nil {
+			return err
+		}
+		httpx.SetExecution(c, application.ExecutionContext{Principal: p, CorrelationID: httpx.CorrelationID(c)})
+		return c.Next()
+	}
+}
+
+// OIDC verifies bearer tokens (signature, issuer, audience, expiry) against
+// the issuer's published keys.
+type OIDC struct {
+	verifier   *oidc.IDTokenVerifier
+	rolesClaim string
+}
+
+// NewOIDC discovers the issuer. ctx must live as long as the service: the
+// issuer's keys are fetched with it when they rotate.
+func NewOIDC(ctx context.Context, issuer, audience, rolesClaim string) (*OIDC, error) {
+	ctx = oidc.ClientContext(ctx, &http.Client{Timeout: 10 * time.Second})
+	provider, err := oidc.NewProvider(ctx, issuer)
+	if err != nil {
+		return nil, fmt.Errorf("discover the OIDC issuer %s: %w", issuer, err)
+	}
+	return &OIDC{verifier: provider.Verifier(&oidc.Config{ClientID: audience}), rolesClaim: rolesClaim}, nil
+}
+
+func (o *OIDC) Authenticate(ctx context.Context, authorization string) (application.Principal, error) {
+	token, ok := strings.CutPrefix(authorization, "Bearer ")
+	if !ok || token == "" {
+		return application.Principal{}, ErrUnauthenticated
+	}
+	verified, err := o.verifier.Verify(ctx, token)
+	if err != nil {
+		return application.Principal{}, ErrUnauthenticated
+	}
+	var claims map[string]any
+	if err := verified.Claims(&claims); err != nil {
+		return application.Principal{}, ErrUnauthenticated
+	}
+	return application.Principal{ID: verified.Subject, Roles: roles(claims[o.rolesClaim]), Mode: domain.ModeLive}, nil
+}
+
+// roles reads a list of role names, or the keys of an object of roles (as
+// ZITADEL's project roles claim has them).
+func roles(claim any) []string {
+	var out []string
+	switch v := claim.(type) {
+	case []any:
+		for _, r := range v {
+			if s, ok := r.(string); ok {
+				out = append(out, s)
+			}
+		}
+	case map[string]any:
+		for r := range v {
+			out = append(out, r)
+		}
+		sort.Strings(out)
+	}
+	return out
+}
+
+// Local treats every request as one local developer with the configured
+// roles. Config refuses it outside development and off a loopback address.
+type Local struct {
+	principal application.Principal
+}
+
+// NewLocal is the local developer.
+func NewLocal(id string, roles []string) Local {
+	return Local{principal: application.Principal{ID: id, Roles: roles, Mode: domain.ModeLive}}
+}
+
+func (l Local) Authenticate(context.Context, string) (application.Principal, error) {
+	return l.principal, nil
+}
+
+// DenyAll refuses every permission until a real checker is bound.
+type DenyAll struct{}
+
+func (DenyAll) Check(context.Context, application.ExecutionContext, string) (application.PermissionDecision, error) {
+	return application.PermissionDecision{}, nil
+}
+
+// RoleTable grants a permission when one of the caller's roles lists it,
+// or lists "*".
+type RoleTable struct {
+	grants map[string][]string
+}
+
+// NewRoleTable decides with grants: role -> permissions.
+func NewRoleTable(grants map[string][]string) RoleTable { return RoleTable{grants: grants} }
+
+func (t RoleTable) Check(_ context.Context, ec application.ExecutionContext, permission string) (application.PermissionDecision, error) {
+	for _, role := range ec.Principal.Roles {
+		for _, p := range t.grants[role] {
+			if p == permission || p == "*" {
+				return application.PermissionDecision{Allowed: true, Reference: "role:" + role}, nil
+			}
+		}
+	}
+	return application.PermissionDecision{}, nil
+}

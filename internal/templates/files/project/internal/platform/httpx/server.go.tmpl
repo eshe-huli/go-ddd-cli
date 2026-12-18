@@ -1,0 +1,89 @@
+// Package httpx is the HTTP edge (EDGE, INTENT): the server's settings, the
+// single error writer, strict request reading, validation, the routes
+// guard and the execution context of each request.
+package httpx
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/helmet"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/google/uuid"
+
+	"{{.ModulePath}}/internal/platform/config"
+	"{{.ModulePath}}/internal/shared/application"
+)
+
+// NewServer is the HTTP server with timeouts, a body limit, the single
+// error writer, correlation IDs, an access log, recovered panics and
+// security headers.
+func NewServer(cfg config.HTTP, log *slog.Logger, ids application.IDs) *fiber.App {
+	app := fiber.New(fiber.Config{
+		ReadTimeout:           cfg.ReadTimeout,
+		WriteTimeout:          cfg.WriteTimeout,
+		IdleTimeout:           cfg.IdleTimeout,
+		BodyLimit:             cfg.BodyLimit,
+		ErrorHandler:          ErrorWriter(log),
+		DisableStartupMessage: true,
+		CaseSensitive:         true,
+	})
+	app.Use(correlation(ids), accessLog(log), recover.New(), helmet.New(), deadline(cfg.RequestTimeout))
+	return app
+}
+
+type correlationKey struct{}
+
+// correlation keeps the caller's X-Correlation-ID when it is a UUID and
+// starts a new one otherwise.
+func correlation(ids application.IDs) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		id, err := uuid.Parse(c.Get("X-Correlation-ID"))
+		if err != nil {
+			id = ids.NewCorrelationID()
+		}
+		c.Locals(correlationKey{}, id)
+		c.Set("X-Correlation-ID", id.String())
+		return c.Next()
+	}
+}
+
+// CorrelationID is the request's correlation ID.
+func CorrelationID(c *fiber.Ctx) uuid.UUID {
+	id, _ := c.Locals(correlationKey{}).(uuid.UUID)
+	return id
+}
+
+// accessLog logs each request once, after the error writer answered it.
+// It never logs bodies, tokens or query strings.
+func accessLog(log *slog.Logger) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		start := time.Now()
+		if err := c.Next(); err != nil {
+			if werr := c.App().Config().ErrorHandler(c, err); werr != nil {
+				_ = c.SendStatus(fiber.StatusInternalServerError)
+			}
+		}
+		attrs := []any{
+			"method", c.Method(), "route", c.Route().Path, "status", c.Response().StatusCode(),
+			"duration_ms", time.Since(start).Milliseconds(), "correlation_id", CorrelationID(c).String(),
+		}
+		if ec, ok := execution(c); ok {
+			attrs = append(attrs, "principal", ec.Principal.ID)
+		}
+		log.Info("request", attrs...)
+		return nil
+	}
+}
+
+// deadline gives each request a context that ends after d.
+func deadline(d time.Duration) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		c.SetUserContext(ctx)
+		return c.Next()
+	}
+}

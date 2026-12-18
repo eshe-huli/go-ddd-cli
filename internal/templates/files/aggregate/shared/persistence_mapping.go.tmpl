@@ -1,0 +1,13 @@
+// Package persistence stores the {{.Module.Words}} module's aggregates and
+// builds its views (MODEL): records are separate types, joined to the domain
+// by mappers.
+package persistence
+
+// mapPtr maps an optional value, keeping nil as nil.
+func mapPtr[T, U any](p *T, f func(T) U) *U {
+	if p == nil {
+		return nil
+	}
+	u := f(*p)
+	return &u
+}

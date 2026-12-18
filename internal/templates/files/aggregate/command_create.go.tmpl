@@ -1,0 +1,23 @@
+package command
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+
+	shareddomain "{{.Shared "shared/domain"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// Create{{.Name.Pascal}} asks to create a {{.Name.Words}}.
+type Create{{.Name.Pascal}} struct {
+{{- range .Fields}}
+	{{.Pascal}} {{.GoType $.Q}}
+{{- end}}
+}
+
+// Create{{.Name.Pascal}}Result names the created {{.Name.Words}}. It is stored
+// as the operation's receipt, so a retry gets the same answer.
+type Create{{.Name.Pascal}}Result struct {
+	ID uuid.UUID `json:"id"`
+}

@@ -1,0 +1,74 @@
+package httpx
+
+import (
+	"github.com/gofiber/fiber/v2"
+
+	"{{.ModulePath}}/internal/shared/application"
+)
+
+// Routes is how modules add routes (INTENT): every route names the
+// permission it requires, checked before the handler runs. There is no way
+// to add an unguarded route here; public endpoints such as health checks
+// are mounted by the platform.
+type Routes struct {
+	router      fiber.Router
+	permissions application.PermissionChecker
+}
+
+// NewRoutes guards the routes added under router with permissions.
+func NewRoutes(router fiber.Router, permissions application.PermissionChecker) Routes {
+	return Routes{router: router, permissions: permissions}
+}
+
+// Group is the routes under prefix.
+func (r Routes) Group(prefix string) Routes {
+	return Routes{router: r.router.Group(prefix), permissions: r.permissions}
+}
+
+func (r Routes) Get(path, permission string, h fiber.Handler) {
+	r.add(fiber.MethodGet, path, permission, h)
+}
+
+func (r Routes) Post(path, permission string, h fiber.Handler) {
+	r.add(fiber.MethodPost, path, permission, h)
+}
+
+func (r Routes) Put(path, permission string, h fiber.Handler) {
+	r.add(fiber.MethodPut, path, permission, h)
+}
+
+func (r Routes) Patch(path, permission string, h fiber.Handler) {
+	r.add(fiber.MethodPatch, path, permission, h)
+}
+
+func (r Routes) Delete(path, permission string, h fiber.Handler) {
+	r.add(fiber.MethodDelete, path, permission, h)
+}
+
+func (r Routes) add(method, path, permission string, h fiber.Handler) {
+	if permission == "" {
+		panic("route " + method + " " + path + " names no permission")
+	}
+	r.router.Add(method, path, r.require(permission), h)
+}
+
+// require lets the call through only if the checker grants the permission.
+// A checker that cannot answer refuses with 503, never lets the call in.
+func (r Routes) require(permission string) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		ec, ok := execution(c)
+		if !ok {
+			return Unauthorized()
+		}
+		d, err := r.permissions.Check(c.UserContext(), ec, permission)
+		if err != nil {
+			return &RequestError{Status: fiber.StatusServiceUnavailable, Code: "permission_check_unavailable", Message: "Permissions cannot be checked right now; try again later"}
+		}
+		if !d.Allowed {
+			return Forbidden()
+		}
+		ec.AuthorizationReference = d.Reference
+		SetExecution(c, ec)
+		return c.Next()
+	}
+}

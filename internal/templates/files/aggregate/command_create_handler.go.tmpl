@@ -1,0 +1,58 @@
+{{- $v := .Recv -}}
+package command
+
+import (
+	"context"
+
+	"{{.Shared "shared/application"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// Create{{.Name.Pascal}}Handler creates {{.Plural.Words}} (INTENT, EFFECT).
+type Create{{.Name.Pascal}}Handler struct {
+	uow      application.UnitOfWork
+	receipts application.ReceiptStore
+	keys     application.OperationKeys
+	bus      application.EventBus
+	ids      application.IDs
+	clock    application.Clock
+	repo     {{.Pkg}}.Repository
+}
+
+// NewCreate{{.Name.Pascal}}Handler builds the handler.
+func NewCreate{{.Name.Pascal}}Handler(uow application.UnitOfWork, receipts application.ReceiptStore, keys application.OperationKeys,
+	bus application.EventBus, ids application.IDs, clock application.Clock, repo {{.Pkg}}.Repository) *Create{{.Name.Pascal}}Handler {
+	return &Create{{.Name.Pascal}}Handler{uow: uow, receipts: receipts, keys: keys, bus: bus, ids: ids, clock: clock, repo: repo}
+}
+
+// Handle creates the {{.Name.Words}} once per caller attempt: the {{.Name.Words}}, its
+// receipt and its events commit together.
+func (h *Create{{.Name.Pascal}}Handler) Handle(ctx context.Context, cmd Create{{.Name.Pascal}}, ec application.ExecutionContext) (Create{{.Name.Pascal}}Result, error) {
+	claim, err := application.CallerClaim(h.keys, "{{.Perm "create"}}", ec)
+	if err != nil {
+		return Create{{.Name.Pascal}}Result{}, err
+	}
+	var result Create{{.Name.Pascal}}Result
+	err = h.uow.Do(ctx, func(ctx context.Context) error {
+		var err error
+		result, err = application.RunOnce(ctx, h.receipts, claim, func() (Create{{.Name.Pascal}}Result, error) {
+			{{$v}}, err := {{.Pkg}}.New(h.ids.NewAggregateID(){{if .PublicID}}, h.ids.NewPublicID(){{end}}, {{.Pkg}}.NewParams{
+{{- range .Fields}}
+				{{.Pascal}}: cmd.{{.Pascal}},
+{{- end}}
+			}, h.clock.Now())
+			if err != nil {
+				return Create{{.Name.Pascal}}Result{}, err
+			}
+			if err := h.repo.Add(ctx, {{$v}}); err != nil {
+				return Create{{.Name.Pascal}}Result{}, err
+			}
+			if err := h.bus.Publish(ctx, ec, {{$v}}.PullEvents()...); err != nil {
+				return Create{{.Name.Pascal}}Result{}, err
+			}
+			return Create{{.Name.Pascal}}Result{ID: {{$v}}.{{.KeyGetter}}()}, nil
+		})
+		return err
+	})
+	return result, err
+}

@@ -1,0 +1,34 @@
+package query
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+
+	"{{.Shared "shared/application"}}"
+	shareddomain "{{.Shared "shared/domain"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// {{.Name.Pascal}}View is a {{.Name.Words}} as callers read it.
+type {{.Name.Pascal}}View struct {
+	ID uuid.UUID
+{{- if .PublicID}}
+	PublicID uuid.UUID
+{{- end}}
+{{- range .Fields}}
+	{{.Pascal}} {{.GoType $.Q}}
+{{- end}}
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// {{.Name.Pascal}}Reader reads {{.Plural.Words}} for queries (PORT). It returns
+// live {{.Plural.Words}} only.
+type {{.Name.Pascal}}Reader interface {
+	// Get returns the {{.Name.Words}} callers know by id, or {{.Pkg}}.ErrNotFound.
+	Get(ctx context.Context, id uuid.UUID) ({{.Name.Pascal}}View, error)
+	// List returns a page in creation order.
+	List(ctx context.Context, page application.PageRequest) (application.Page[{{.Name.Pascal}}View], error)
+}

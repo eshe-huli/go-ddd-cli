@@ -1,0 +1,65 @@
+package application
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"{{.ModulePath}}/internal/shared/domain"
+)
+
+// CallerClaim is the claim of an operation keyed by the caller's own attempt
+// key, scoped to its tenant, principal and mode so two callers never share
+// a receipt. It is nil when the caller named no attempt.
+func CallerClaim(keys OperationKeys, operation string, ec ExecutionContext) (*OperationClaim, error) {
+	if ec.Attempt == nil {
+		return nil, nil
+	}
+	tenant := ec.Principal.TenantID
+	if tenant == "" {
+		tenant = "platform"
+	}
+	key, err := keys.KeyFor(operation, ec.Principal.Mode, tenant, ec.Principal.ID, ec.Attempt.Reference)
+	if err != nil {
+		return nil, err
+	}
+	return &OperationClaim{Key: key, Operation: operation, Fingerprint: ec.Attempt.Fingerprint}, nil
+}
+
+// RunOnce runs work once per operation key (EFFECT). Call it inside the unit
+// of work that holds the change: the receipt commits with it, and a failed
+// attempt leaves none, so a retry runs again. A later attempt with the same
+// key gets the first result; the same key with another request is refused.
+// Without a claim the work simply runs.
+func RunOnce[T any](ctx context.Context, receipts ReceiptStore, claim *OperationClaim, work func() (T, error)) (T, error) {
+	var zero T
+	if claim == nil {
+		return work()
+	}
+	earlier, err := receipts.Claim(ctx, *claim)
+	if err != nil {
+		return zero, err
+	}
+	if earlier != nil {
+		if earlier.Operation != claim.Operation || earlier.Fingerprint != claim.Fingerprint {
+			return zero, domain.ErrOperationKeyReused
+		}
+		var result T
+		if err := json.Unmarshal(earlier.Result, &result); err != nil {
+			return zero, fmt.Errorf("read the receipt of operation %s: %w", claim.Key, err)
+		}
+		return result, nil
+	}
+	result, err := work()
+	if err != nil {
+		return zero, err
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return zero, err
+	}
+	if err := receipts.Complete(ctx, claim.Key, raw); err != nil {
+		return zero, err
+	}
+	return result, nil
+}

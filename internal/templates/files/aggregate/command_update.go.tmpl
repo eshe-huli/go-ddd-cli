@@ -1,0 +1,21 @@
+package command
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+
+	shareddomain "{{.Shared "shared/domain"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// Update{{.Name.Pascal}} asks to change a {{.Name.Words}}'s values; a nil value stays as it is.
+type Update{{.Name.Pascal}} struct {
+	ID uuid.UUID // the ID callers know the {{.Name.Words}} by
+{{- range .Fields}}
+	{{.Pascal}} *{{.BaseType $.Q}}
+{{- if .Optional}}
+	Clear{{.Pascal}} bool
+{{- end}}
+{{- end}}
+}
