@@ -231,6 +231,16 @@ func legacyEntities(moduleDir string) ([]aggregatePlan, []string, []string) {
 	models := gormColumns(filepath.Join(moduleDir, "infrastructure", "persistence"))
 	var aggs []aggregatePlan
 	var values, reads []string
+	pkg.owners = map[string]int{}
+	for _, name := range pkg.order {
+		if st := pkg.structs[name]; hasField(st, "ID") && !readModel(name) {
+			for _, f := range st.Fields.List {
+				for _, n := range f.Names {
+					pkg.owners[n.Name]++
+				}
+			}
+		}
+	}
 	for _, name := range pkg.order {
 		st := pkg.structs[name]
 		switch {
@@ -292,6 +302,7 @@ type goPackage struct {
 	order   []string
 	named   map[string]bool         // other declared types
 	consts  map[string][]constValue // string constants by declared type ("" for untyped)
+	owners  map[string]int          // how many aggregates have each field
 }
 
 type constValue struct{ name, value string }
@@ -468,6 +479,7 @@ func planField(entity spec.Names, goName string, typ ast.Expr, pkg *goPackage, c
 		optional, typ = true, star.X
 	}
 	kind := ""
+	var candidates []string // vocabulary values that more than one aggregate may share
 	vocabulary := func(values []string, changed bool) {
 		kind = "enum(" + strings.Join(values, ",") + ")"
 		if changed {
@@ -482,7 +494,19 @@ func planField(entity spec.Names, goName string, typ ast.Expr, pkg *goPackage, c
 			if col.text {
 				kind = "text"
 			}
-			if values, changed, ok := enumValues(pkg.consts[""], entity.Pascal+names.Pascal); ok {
+			// Constants named after the field: ParticipantStatusActive, or
+			// StatusActive when no other aggregate here has a Status.
+			values, changed, ok := enumValues(pkg.consts[""], entity.Pascal+names.Pascal)
+			if !ok {
+				shared, sharedChanged, found := enumValues(pkg.consts[""], names.Pascal)
+				switch {
+				case found && pkg.owners[goName] == 1:
+					values, changed, ok = shared, sharedChanged, true
+				case found:
+					candidates = shared
+				}
+			}
+			if ok {
 				vocabulary(values, changed)
 			}
 		case "bool":
@@ -534,7 +558,11 @@ func planField(entity spec.Names, goName string, typ ast.Expr, pkg *goPackage, c
 	if kind == "string" {
 		for _, w := range []string{"status", "state", "type", "kind", "direction", "category"} {
 			if names.Snake == w || strings.HasSuffix(names.Snake, "_"+w) {
-				notes = append(notes, fmt.Sprintf("%s is a plain string: a vocabulary, enum(...) with its values", name))
+				if len(candidates) > 0 {
+					notes = append(notes, fmt.Sprintf("%s is a plain string: a vocabulary, perhaps enum(%s) from the module's %s constants", name, strings.Join(candidates, ","), names.Pascal))
+				} else {
+					notes = append(notes, fmt.Sprintf("%s is a plain string: a vocabulary, enum(...) with its values", name))
+				}
 				break
 			}
 		}
