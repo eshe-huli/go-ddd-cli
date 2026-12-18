@@ -36,8 +36,27 @@ modifiers `optional`, `unique`, `index`.
 | `generate aggregate` | domain package (aggregate, vocabularies, events, errors, repository port), create/update/archive commands, get/list queries, HTTP routes, records, repository, reader, migration, wiring |
 | `generate command` | the aggregate's method and event, the command and handler, `POST /<aggregates>/:id/<action>` |
 | `generate vocabulary` | a named string type with its values, `Parse…` and `Valid` |
-| `upgrade` | the platform and kernel for a go-ddd-cli 0.x service; existing modules stay as they are |
+| `upgrade` | what the current layout needs and the service lacks; on a go-ddd-cli 0.x service, the start of its move onto the ring layout (see below) |
 | `doctor` | what go-ddd finds in the service; information only, always exits 0 |
+
+## Moving a go-ddd-cli 0.x service
+
+A service keeps one platform. `go-ddd upgrade` on a go-ddd-cli 0.x service adds
+go-ddd's platform, kernel and server, sends new modules to `internal/<module>`
+beside the 0.x `modules/` folder, and prints the move:
+
+- for each 0.x module, the aggregates to generate, with fields read from its
+  entities and gorm models, and the choices a person makes (a float that is
+  money, a plain-string status that is a vocabulary, a stored secret);
+- for each `shared/` package, the platform package that replaces it;
+- how the server and the other entry points move onto the platform.
+
+Port the modules one by one: generate, move the logic beyond create, read,
+update and archive into commands, queries and routes, delete the 0.x module.
+Then delete `shared/` and the 0.x server. The move lands as one change, so the
+service never ships with two platforms. `go-ddd doctor` and `go-ddd upgrade`
+show what is left; `upgrade` closes the move when nothing is. A service that
+go-ddd 1.0 upgraded beside its 0.x code resumes the same way.
 
 ## What a generated service does
 

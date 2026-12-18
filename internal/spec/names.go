@@ -44,6 +44,8 @@ func NewNames(s string) (Names, error) {
 		title := strings.ToUpper(lw[:1]) + lw[1:]
 		if initialisms[lw] {
 			title = strings.ToUpper(lw)
+		} else if one, ok := strings.CutSuffix(lw, "s"); ok && initialisms[one] {
+			title = strings.ToUpper(one) + "s" // IDs, URLs
 		}
 		n.Pascal += title
 		if i == 0 {
@@ -83,7 +85,7 @@ func (n Names) Plural() Names {
 }
 
 // initialisms keep Go's spelling (ID, URL, API) in exported and unexported names.
-var initialisms = map[string]bool{"id": true, "url": true, "api": true, "http": true, "uuid": true, "json": true, "sql": true, "ip": true, "uri": true}
+var initialisms = map[string]bool{"id": true, "url": true, "api": true, "http": true, "uuid": true, "json": true, "sql": true, "ip": true, "uri": true, "https": true}
 
 func splitWords(s string) []string {
 	var words []string
@@ -103,7 +105,9 @@ func splitWords(s string) []string {
 		case unicode.IsUpper(r) && len(cur) > 0:
 			prev := runes[i-1]
 			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
-			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
+			// An initialism's plural keeps its s: ConnectionIDs is connection_ids.
+			plural := nextLower && runes[i+1] == 's' && (i+2 == len(runes) || !unicode.IsLower(runes[i+2]))
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower && !plural) {
 				flush()
 			}
 		}

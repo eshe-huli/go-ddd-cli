@@ -41,8 +41,8 @@ func openProject() (*project.Project, error) {
 
 // requireCurrent refuses to generate into a go-ddd-cli 0.x layout.
 func requireCurrent(p *project.Project) error {
-	if p.Legacy() {
-		return fmt.Errorf("%s has the go-ddd-cli 0.x layout: run go-ddd upgrade first (it adds the platform and keeps your modules as they are)", p.Root)
+	if p.Legacy() || halfMoved(p) {
+		return fmt.Errorf("%s has the go-ddd-cli 0.x layout: run go-ddd upgrade first: it starts moving the service onto the ring layout", p.Root)
 	}
 	return nil
 }
