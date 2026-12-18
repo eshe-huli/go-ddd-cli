@@ -65,6 +65,9 @@ func (r Routes) require(permission string) fiber.Handler {
 			return &RequestError{Status: fiber.StatusServiceUnavailable, Code: "permission_check_unavailable", Message: "Permissions cannot be checked right now; try again later"}
 		}
 		if !d.Allowed {
+			if d.Reason != "" {
+				return &RequestError{Status: fiber.StatusForbidden, Code: "forbidden", Message: d.Reason}
+			}
 			return Forbidden()
 		}
 		ec.AuthorizationReference = d.Reference
