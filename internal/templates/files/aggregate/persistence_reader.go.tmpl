@@ -59,11 +59,11 @@ func (r *{{.Name.Pascal}}Reader) List(ctx context.Context, page application.Page
 			out.Next = &next
 			break
 		}
-		view, err := {{.Name.Camel}}ToView(rec)
+		v, err := {{.Name.Camel}}ToView(rec)
 		if err != nil {
 			return application.Page[query.{{.Name.Pascal}}View]{}, err
 		}
-		out.Items = append(out.Items, view)
+		out.Items = append(out.Items, v)
 	}
 	return out, nil
 }

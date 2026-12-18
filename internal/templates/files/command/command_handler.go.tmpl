@@ -26,12 +26,12 @@ func New{{.Command.Pascal}}Handler(uow application.UnitOfWork, receipts applicat
 
 // Handle applies the command once per caller attempt.
 func (h *{{.Command.Pascal}}Handler) Handle(ctx context.Context, cmd {{.Command.Pascal}}, ec application.ExecutionContext) error {
-	claim, err := application.CallerClaim(h.keys, "{{.Operation}}", ec)
+	op, err := application.CallerClaim(h.keys, "{{.Operation}}", ec)
 	if err != nil {
 		return err
 	}
 	return h.uow.Do(ctx, func(ctx context.Context) error {
-		_, err := application.RunOnce(ctx, h.receipts, claim, func() (struct{}, error) {
+		_, err := application.RunOnce(ctx, h.receipts, op, func() (struct{}, error) {
 			{{$v}}, err := h.repo.{{.GetMethod}}(ctx, cmd.ID)
 			if err != nil {
 				return struct{}{}, err
