@@ -26,6 +26,15 @@ type Config struct {
 	ModulesDir  string   `json:"modulesDir,omitempty"`
 	JSONCase    string   `json:"jsonCase,omitempty"`
 	Modules     []string `json:"modules"`
+	// Migration is set while the service moves off go-ddd-cli 0.x.
+	Migration *Migration `json:"migration,omitempty"`
+}
+
+// Migration records where a service kept its go-ddd-cli 0.x modules while it
+// moves them onto the ring layout. go-ddd upgrade clears it once that folder
+// and shared/ are gone.
+type Migration struct {
+	ModulesDir string `json:"modulesDir"`
 }
 
 // Project is a service go-ddd generates into.
@@ -68,6 +77,9 @@ func Find(dir string) (*Project, error) {
 
 // Legacy reports whether the project still has go-ddd-cli 0.x's layout and no platform.
 func (p *Project) Legacy() bool { return p.Config.Version < Version }
+
+// Migrating reports whether the service still moves off go-ddd-cli 0.x.
+func (p *Project) Migrating() bool { return p.Config.Migration != nil }
 
 // JSONSnake reports whether the service's JSON keys are snake_case.
 func (p *Project) JSONSnake() bool { return p.Config.JSONCase == "snake" }

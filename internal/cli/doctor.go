@@ -55,7 +55,11 @@ func doctor(out io.Writer, p *project.Project) {
 
 	fmt.Fprintf(out, "%s (%s)\n", p.Config.ProjectName, p.Root)
 	ok(!p.Legacy(), "layout version %d (current %d)%s", p.Config.Version, project.Version,
-		map[bool]string{true: ": go-ddd upgrade adds the platform", false: ""}[p.Legacy()])
+		map[bool]string{true: ": go-ddd upgrade starts the move onto the ring layout", false: ""}[p.Legacy()])
+	if p.Legacy() || p.Migrating() || halfMoved(p) {
+		left := remaining(p)
+		ok(left.empty(), "moving off go-ddd-cli 0.x: %s", left)
+	}
 	if data, err := os.ReadFile(filepath.Join(p.Root, "go.mod")); err == nil {
 		m := goModule.FindSubmatch(data)
 		ok(m != nil && string(m[1]) == p.Config.ModulePath, "go.mod module matches .ddd.json (%s)", p.Config.ModulePath)

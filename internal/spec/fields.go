@@ -53,6 +53,12 @@ var reserved = map[string]bool{
 	"pull_events": true, "events": true, "aggregate_root": true,
 }
 
+// Reserved reports whether every aggregate already has the field, such as created_at.
+func Reserved(snake string) bool { return reserved[snake] }
+
+// Keyword reports whether a field name is a Go keyword, which no field can be called.
+func Keyword(camel string) bool { return goKeywords[camel] }
+
 // ParseFields reads "name:type[:optional][:unique][:index] ..." separated by spaces.
 func ParseFields(s string, jsonSnake bool) ([]Field, error) {
 	var fields []Field

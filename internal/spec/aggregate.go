@@ -29,10 +29,13 @@ var clashes = map[string]bool{
 	"rand": true, "sql": true, "embed": true, "goose": true, "oidc": true, "auth": true, "config": true,
 }
 
+// Clash reports whether Go or the generated code already uses a package name.
+func Clash(pkg string) bool { return goKeywords[pkg] || clashes[pkg] }
+
 // Check refuses names that would not compile or would collide.
 func (a Aggregate) Check() error {
 	pkg := a.Name.Lower
-	if goKeywords[pkg] || clashes[pkg] {
+	if Clash(pkg) {
 		return fmt.Errorf("aggregate %q: its package would be %q, which Go or the generated code already uses; choose another name", a.Name.Raw, pkg)
 	}
 	taken := map[string]string{

@@ -17,12 +17,19 @@ func newUpgrade() *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   "upgrade",
-		Short: "Bring a service to the current layout: add the missing platform and kernel files",
+		Short: "Bring a service to the current layout; move a go-ddd-cli 0.x service onto it",
 		Long: `Adds what the current layout needs and the service lacks: internal/shared
 (the kernel), internal/platform (config, database, auth, httpx, events,
-receipts) and migrations/. It never changes an existing file: modules made by
-go-ddd-cli 0.x stay where and as they are, and new modules use the ring layout.
-It prints the steps that connect your server to the platform.`,
+receipts), the server's module list and migrations/. It never changes an
+existing file.
+
+On a go-ddd-cli 0.x service it starts the move onto the ring layout. New
+modules go to internal/<module>, beside the 0.x modules folder, and it prints
+for each 0.x module the aggregates to generate from its entities, then what
+replaces each shared/ package. Port the modules, then delete the 0.x modules
+folder and shared/: the move lands as one change, so the service never ships
+two platforms. Run it again to see what is left; it closes the move when
+nothing is.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, err := openProject()
@@ -39,12 +46,23 @@ It prints the steps that connect your server to the platform.`,
 			w := &render.Writer{Root: p.Root, DryRun: dryRun, Out: cmd.OutOrStdout()}
 			fmt.Fprintf(w.Out, "Upgrading %s to layout %d\n", p.Root, project.Version)
 			migrationsOK := gooseMigrations(filepath.Join(p.Root, "migrations"))
+			if halfMoved(p) {
+				// go-ddd 1.0 added the platform beside the 0.x code: finish the move.
+				l := remaining(p)
+				p.Config.Migration = &project.Migration{ModulesDir: l.dir}
+				p.Config.ModulesDir = "internal"
+				p.Config.Modules = l.ring
+			}
+			moving := legacy || p.Migrating()
 			keep := func(rel string) bool {
 				if strings.HasPrefix(rel, "migrations/") {
 					return migrationsOK
 				}
-				if legacy {
-					return strings.HasPrefix(rel, "internal/shared/") || strings.HasPrefix(rel, "internal/platform/")
+				if moving {
+					// The service keeps its own build, docs and settings files; it gains the
+					// platform, the kernel and the server that serves ring-layout modules.
+					return strings.HasPrefix(rel, "internal/shared/") || strings.HasPrefix(rel, "internal/platform/") ||
+						strings.HasPrefix(rel, "cmd/server/")
 				}
 				return true
 			}
@@ -61,8 +79,19 @@ It prints the steps that connect your server to the platform.`,
 				if p.Config.JSONCase == "" {
 					p.Config.JSONCase = "snake"
 				}
-				for _, step := range bridgingSteps(p) {
-					w.Note(step)
+				p.Config.Migration = &project.Migration{ModulesDir: p.Config.ModulesDir}
+				p.Config.ModulesDir = "internal"
+				p.Config.Modules = []string{}
+			}
+			if p.Migrating() {
+				left := remaining(p)
+				if left.empty() {
+					p.Config.Migration = nil
+					fmt.Fprintln(w.Out, "The go-ddd-cli 0.x code is gone: the move onto the ring layout is complete.")
+				} else {
+					for _, step := range moveSteps(p, left, legacy) {
+						w.Note(step)
+					}
 				}
 			}
 			if !dryRun {
@@ -94,27 +123,4 @@ func gooseMigrations(dir string) bool {
 		}
 	}
 	return true
-}
-
-func bridgingSteps(p *project.Project) []string {
-	mp := p.Config.ModulePath
-	return []string{
-		"Add the platform's dependencies:\n" +
-			"go get github.com/gofiber/fiber/v2 gorm.io/gorm gorm.io/driver/postgres github.com/google/uuid \\\n" +
-			"  github.com/pressly/goose/v3 github.com/coreos/go-oidc/v3 && go mod tidy",
-		"In your server, after opening the database:\n" +
-			"if err := migrate.Up(ctx, db, log); err != nil { return err }\n" +
-			"k := platform.NewKernel(db, auth.DenyAll{}, log) // or auth.NewRoleTable(auth.Grants), or your checker\n" +
-			"(imports: " + mp + "/internal/platform, .../platform/migrate, .../platform/auth)",
-		"Use the platform's error writer so domain errors answer 404, 409 and 422:\n" +
-			"fiber.Config{ErrorHandler: httpx.ErrorWriter(log)}",
-		"Bridge your authentication: after your auth middleware, hand the caller to the platform,\n" +
-			"httpx.SetExecution(c, application.ExecutionContext{\n" +
-			"  Principal: application.Principal{ID: <subject>, Roles: <roles>, Mode: domain.ModeLive},\n" +
-			"  CorrelationID: <request ID as uuid.UUID>,\n" +
-			"})\n" +
-			"then mount guarded routes: api := httpx.NewRoutes(router, k.Permissions)",
-		"New modules: go-ddd generate module <name> creates " + p.Config.ModulesDir + "/<name> in the ring layout;\n" +
-			"call <name>.New(k).Routes(api) in your server. Existing modules stay as they are.",
-	}
 }
