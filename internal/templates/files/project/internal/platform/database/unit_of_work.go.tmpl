@@ -1,0 +1,68 @@
+package database
+
+import (
+	"context"
+
+	"gorm.io/gorm"
+)
+
+type txKey struct{}
+
+type txState struct {
+	tx          *gorm.DB
+	afterCommit []func(context.Context)
+}
+
+// UnitOfWork runs work in one Postgres transaction (EFFECT): the change, its
+// receipt and its outbox rows commit together or not at all. Work started
+// inside work joins the outer transaction.
+type UnitOfWork struct {
+	db *gorm.DB
+}
+
+// NewUnitOfWork runs units of work on db.
+func NewUnitOfWork(db *gorm.DB) *UnitOfWork { return &UnitOfWork{db: db} }
+
+// Do runs work in a transaction and, once it commits, the work registered
+// with AfterCommit.
+func (u *UnitOfWork) Do(ctx context.Context, work func(ctx context.Context) error) error {
+	if _, ok := ctx.Value(txKey{}).(*txState); ok {
+		return work(ctx)
+	}
+	st := &txState{}
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		st.tx = tx
+		return work(context.WithValue(ctx, txKey{}, st))
+	})
+	if err != nil {
+		return err
+	}
+	for _, f := range st.afterCommit {
+		f(context.WithoutCancel(ctx))
+	}
+	return nil
+}
+
+// Conn is the current unit of work's transaction, or db outside one.
+func Conn(ctx context.Context, db *gorm.DB) *gorm.DB {
+	if st, ok := ctx.Value(txKey{}).(*txState); ok {
+		return st.tx
+	}
+	return db.WithContext(ctx)
+}
+
+// InTransaction reports whether ctx runs inside a unit of work.
+func InTransaction(ctx context.Context) bool {
+	_, ok := ctx.Value(txKey{}).(*txState)
+	return ok
+}
+
+// AfterCommit runs f once the current unit of work commits, and never if
+// it rolls back. Outside a unit of work it runs f now.
+func AfterCommit(ctx context.Context, f func(context.Context)) {
+	if st, ok := ctx.Value(txKey{}).(*txState); ok {
+		st.afterCommit = append(st.afterCommit, f)
+		return
+	}
+	f(ctx)
+}

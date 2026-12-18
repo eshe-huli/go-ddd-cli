@@ -1,0 +1,36 @@
+// Package domain is the service's shared kernel: the types every module's
+// domain uses (SHAPE). It depends on the standard library and the UUID
+// package only: no HTTP, SQL or JSON.
+package domain
+
+// Event is a fact an aggregate recorded (EVENT). Its name reads
+// <module>.<aggregate>.<fact>, such as payments.payment.captured.
+type Event interface {
+	EventName() string
+}
+
+// AggregateRoot keeps the events of the current change until the
+// application publishes them. Every aggregate root embeds it.
+type AggregateRoot struct {
+	events []Event
+}
+
+// Record adds an event to publish with the change.
+func (a *AggregateRoot) Record(e Event) { a.events = append(a.events, e) }
+
+// PullEvents returns the recorded events and forgets them.
+func (a *AggregateRoot) PullEvents() []Event {
+	e := a.events
+	a.events = nil
+	return e
+}
+
+// Clone copies an optional value, so an aggregate never shares a pointer
+// with its caller.
+func Clone[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}

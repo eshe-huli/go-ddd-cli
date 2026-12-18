@@ -1,0 +1,25 @@
+package persistence
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// {{.Name.Camel}}Record is a row of {{.Table}}: storage only, never handed to
+// the domain or the edge (MODEL).
+type {{.Name.Camel}}Record struct {
+	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey"`
+{{- if .PublicID}}
+	PublicID uuid.UUID `gorm:"column:public_id;type:uuid"`
+{{- end}}
+{{- range .Fields}}
+	{{.RecordFields}}
+{{- end}}
+	CreatedAt  time.Time  `gorm:"column:created_at;autoCreateTime:false"`
+	UpdatedAt  time.Time  `gorm:"column:updated_at;autoUpdateTime:false"`
+	ArchivedAt *time.Time `gorm:"column:archived_at"`
+	Version    int64      `gorm:"column:version"`
+}
+
+func ({{.Name.Camel}}Record) TableName() string { return "{{.Table}}" }

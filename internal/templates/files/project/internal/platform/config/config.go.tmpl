@@ -1,0 +1,260 @@
+// Package config reads the service's settings from the environment and
+// validates all of them at boot (EDGE): the service refuses to start while
+// any setting is missing or wrong, and names each one.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Env is where the service runs.
+type Env string
+
+const (
+	Development Env = "development"
+	Staging     Env = "staging"
+	Production  Env = "production"
+)
+
+// AuthMode is how callers are verified.
+type AuthMode string
+
+const (
+	// AuthOIDC verifies bearer tokens against an OpenID Connect issuer.
+	AuthOIDC AuthMode = "oidc"
+	// AuthLocal treats every request as one local developer. Development
+	// only, on a loopback address only.
+	AuthLocal AuthMode = "local"
+)
+
+// PermissionsSource is what decides route permissions.
+type PermissionsSource string
+
+const (
+	// PermissionsDeny refuses every protected route until a real checker is bound.
+	PermissionsDeny PermissionsSource = "deny"
+	// PermissionsRoles grants by the caller's roles and the role table in platform/auth.
+	PermissionsRoles PermissionsSource = "roles"
+)
+
+// Config is every setting of the service.
+type Config struct {
+	Env             Env
+	LogLevel        slog.Level
+	HTTP            HTTP
+	Database        Database
+	Auth            Auth
+	ShutdownTimeout time.Duration
+}
+
+// HTTP configures the server.
+type HTTP struct {
+	Addr           string
+	ReadTimeout    time.Duration
+	WriteTimeout   time.Duration
+	IdleTimeout    time.Duration
+	RequestTimeout time.Duration
+	BodyLimit      int
+}
+
+// Database configures Postgres.
+type Database struct {
+	URL             string
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+}
+
+// Auth configures authentication and permissions.
+type Auth struct {
+	Mode           AuthMode
+	OIDCIssuer     string
+	OIDCAudience   string
+	RolesClaim     string
+	LocalPrincipal string
+	LocalRoles     []string
+	Permissions    PermissionsSource
+}
+
+// Load reads the environment.
+func Load() (Config, error) { return load(os.LookupEnv) }
+
+func load(lookup func(string) (string, bool)) (Config, error) {
+	r := &reader{lookup: lookup}
+	c := Config{
+		Env:      Env(r.oneOf("APP_ENV", "", "development", "staging", "production")),
+		LogLevel: r.level("LOG_LEVEL", slog.LevelInfo),
+		HTTP: HTTP{
+			Addr:           r.text("HTTP_ADDR", "127.0.0.1:8080"),
+			ReadTimeout:    r.duration("HTTP_READ_TIMEOUT", 10*time.Second),
+			WriteTimeout:   r.duration("HTTP_WRITE_TIMEOUT", 15*time.Second),
+			IdleTimeout:    r.duration("HTTP_IDLE_TIMEOUT", 60*time.Second),
+			RequestTimeout: r.duration("HTTP_REQUEST_TIMEOUT", 10*time.Second),
+			BodyLimit:      r.integer("HTTP_BODY_LIMIT_BYTES", 1<<20, 1024, 64<<20),
+		},
+		Database: Database{
+			URL:             r.text("DATABASE_URL", ""),
+			MaxOpenConns:    r.integer("DB_MAX_OPEN_CONNS", 10, 1, 500),
+			MaxIdleConns:    r.integer("DB_MAX_IDLE_CONNS", 5, 0, 500),
+			ConnMaxLifetime: r.duration("DB_CONN_MAX_LIFETIME", 30*time.Minute),
+		},
+		Auth: Auth{
+			Mode:           AuthMode(r.oneOf("AUTH_MODE", "", "oidc", "local")),
+			OIDCIssuer:     r.optional("OIDC_ISSUER"),
+			OIDCAudience:   r.optional("OIDC_AUDIENCE"),
+			RolesClaim:     r.text("OIDC_ROLES_CLAIM", "roles"),
+			LocalPrincipal: r.text("LOCAL_PRINCIPAL", "local-developer"),
+			LocalRoles:     r.list("LOCAL_ROLES"),
+			Permissions:    PermissionsSource(r.oneOf("PERMISSIONS", "deny", "deny", "roles")),
+		},
+		ShutdownTimeout: r.duration("SHUTDOWN_TIMEOUT", 20*time.Second),
+	}
+	c.check(r)
+	return c, r.err()
+}
+
+// check validates settings that depend on each other.
+func (c Config) check(r *reader) {
+	if c.Database.URL != "" {
+		u, err := url.Parse(c.Database.URL)
+		switch {
+		case err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "":
+			r.problem("DATABASE_URL", "must be a postgres:// URL")
+		case c.Env == Production && !slices.Contains([]string{"require", "verify-ca", "verify-full"}, u.Query().Get("sslmode")):
+			r.problem("DATABASE_URL", "must set sslmode=require, verify-ca or verify-full in production")
+		}
+	}
+	if _, _, err := net.SplitHostPort(c.HTTP.Addr); err != nil {
+		r.problem("HTTP_ADDR", "must be host:port, such as 127.0.0.1:8080")
+	}
+	switch c.Auth.Mode {
+	case AuthLocal:
+		if c.Env != Development {
+			r.problem("AUTH_MODE", "local is allowed only with APP_ENV=development")
+		}
+		if !loopback(c.HTTP.Addr) {
+			r.problem("AUTH_MODE", "local is allowed only when HTTP_ADDR listens on a loopback address, such as 127.0.0.1:8080")
+		}
+	case AuthOIDC:
+		u, err := url.Parse(c.Auth.OIDCIssuer)
+		if c.Auth.OIDCIssuer == "" || err != nil || u.Host == "" || (u.Scheme != "https" && !(c.Env == Development && u.Scheme == "http")) {
+			r.problem("OIDC_ISSUER", "must be the issuer's https URL")
+		}
+		if c.Auth.OIDCAudience == "" {
+			r.problem("OIDC_AUDIENCE", "must name this service's audience (client or project ID)")
+		}
+	}
+}
+
+func loopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// reader collects every problem before failing, so one boot names them all.
+type reader struct {
+	lookup   func(string) (string, bool)
+	problems []string
+}
+
+func (r *reader) problem(name, msg string) { r.problems = append(r.problems, name+" "+msg) }
+
+func (r *reader) err() error {
+	if len(r.problems) == 0 {
+		return nil
+	}
+	return errors.New("settings are not valid:\n  " + strings.Join(r.problems, "\n  "))
+}
+
+// text is the setting, or def when unset; an empty def makes it required.
+func (r *reader) text(name, def string) string {
+	v, ok := r.lookup(name)
+	v = strings.TrimSpace(v)
+	if !ok || v == "" {
+		if def == "" {
+			r.problem(name, "is required")
+		}
+		return def
+	}
+	return v
+}
+
+// optional is the setting, or "" when unset.
+func (r *reader) optional(name string) string {
+	v, _ := r.lookup(name)
+	return strings.TrimSpace(v)
+}
+
+func (r *reader) oneOf(name, def string, allowed ...string) string {
+	v := r.text(name, def)
+	if v != "" && !slices.Contains(allowed, v) {
+		r.problem(name, "must be one of: "+strings.Join(allowed, ", "))
+	}
+	return v
+}
+
+func (r *reader) list(name string) []string {
+	v, _ := r.lookup(name)
+	var out []string
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (r *reader) duration(name string, def time.Duration) time.Duration {
+	v, ok := r.lookup(name)
+	if !ok || strings.TrimSpace(v) == "" {
+		return def
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(v))
+	if err != nil || d <= 0 {
+		r.problem(name, "must be a positive duration, such as 10s")
+		return def
+	}
+	return d
+}
+
+func (r *reader) integer(name string, def, min, max int) int {
+	v, ok := r.lookup(name)
+	if !ok || strings.TrimSpace(v) == "" {
+		return def
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < min || n > max {
+		r.problem(name, fmt.Sprintf("must be a whole number from %d to %d", min, max))
+		return def
+	}
+	return n
+}
+
+func (r *reader) level(name string, def slog.Level) slog.Level {
+	v, ok := r.lookup(name)
+	if !ok || strings.TrimSpace(v) == "" {
+		return def
+	}
+	var l slog.Level
+	if err := l.UnmarshalText([]byte(strings.TrimSpace(v))); err != nil {
+		r.problem(name, "must be debug, info, warn or error")
+		return def
+	}
+	return l
+}

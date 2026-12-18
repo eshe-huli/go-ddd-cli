@@ -1,0 +1,96 @@
+# {{.Name}}: agent context
+
+A Go service generated with `go-ddd` (go-ddd-cli 1, the ring layout). Every
+kind of file has one home, below. Generate it with `go-ddd` first, then write
+the business logic inside the generated files. Rule IDs in brackets are Ben's
+engineering rules.
+
+## Where things go
+
+```
+cmd/server/                     main.go: settings, migrations, kernel, modules; modules.go lists the modules
+migrations/                     SQL, applied in order at boot under an advisory lock
+internal/
+├── shared/                     the kernel: plain Go, no HTTP, SQL or JSON
+│   ├── domain/                 AggregateRoot, Event, Error kinds, Money, Currency, Date, Mode
+│   └── application/            ExecutionContext, ports, RunOnce, pagination
+├── platform/<capability>/      plumbing, one package each
+│   ├── config/                 settings, validated at boot [EDGE]
+│   ├── database/               Postgres, unit of work [EFFECT]
+│   ├── migrate/                migrations at boot
+│   ├── system/, crypto/        clock, IDs, secrets, operation keys [EDGE]
+│   ├── httpx/                  server, error writer, strict decoding, validation, guarded routes [EDGE, INTENT]
+│   ├── auth/                   OIDC or local caller, deny-all or role-table permissions [INTENT]
+│   ├── eventbackbone/          event bus, outbox, relay [EVENT, EFFECT]
+│   ├── operations/             operation receipts: each operation applied once [EFFECT]
+│   └── health/, observability/ probes, structured logs
+├── connectors/<provider>/      one client per outside provider or owner service [PORT]
+└── <module>/
+    ├── module.go               composition root: explicit constructors, no container
+    ├── contracts.go            the module's only door: published events and in-process APIs
+    ├── wire_<aggregate>.go     composes one aggregate's slice
+    ├── domain/<aggregate>/     the aggregate, its vocabularies, events, errors and repository port
+    ├── application/command/    one command per file, its handler in <command>_handler.go
+    ├── application/query/      queries, their handlers, views and reader ports
+    ├── transport/http/         handlers, routes, request and response types
+    └── infrastructure/persistence/  records, mappers, repositories, readers
+```
+
+Dependencies point inward: transport → application → domain;
+infrastructure implements the ports domain and application declare. Other
+modules import only a module's root package (`contracts.go`, `module.go`).
+
+## Generate first
+
+```bash
+go-ddd generate module payments
+go-ddd generate aggregate Payment -m payments \
+  -f "reference:string:unique amount:money status:enum(pending,captured) customerId:uuid:index note:text:optional" \
+  --public-id --dry-run
+go-ddd generate command CapturePayment -m payments --aggregate Payment -f "capturedAmount:money"
+go-ddd generate vocabulary Channel -m payments --aggregate Payment --values card,mobile_money
+```
+
+Run with `--dry-run` first. go-ddd never overwrites a file; it keeps the
+existing one and says so. Field types: string (255), text, int, float (never
+money), bool, time, date, uuid, money, enum(a,b); modifiers optional, unique,
+index.
+
+## Rules
+
+- **SHAPE**: one home and one shape per concept; the generator decides both.
+- **INTENT**: transport validates, authorizes and dispatches; one command per use case; queries never write.
+- **EVENT**: every state change records a named event (`<module>.<aggregate>.<fact>`), published through the bus after commit; events for other services go through the outbox in the same unit of work.
+- **PORT**: every outside system sits behind an interface declared where it is used, one adapter per provider; the protocol lives once in `internal/connectors/<provider>/`.
+- **MODEL**: domain, records and request/response types are separate types joined by mappers; the domain has no JSON or GORM tags.
+- **TYPE**: vocabularies are named string types with constants, `Parse…` and `Valid`; money is `domain.Money` (integer minor units), decimal text at the edge.
+- **METHOD**: new behavior is a new named method on the aggregate, never a flag on an old one.
+- **DATA**: data is keyed for how it is read: indexes for filters, keyset pages in ID order, maps for fixed lists.
+- **EFFECT**: one unit of work per command; the change, its receipt and its outbox rows commit together. Write commands run inside `application.RunOnce` with `CallerClaim`: a retry with the same `Idempotency-Key` gets the first answer, the same key with another request gets 422. Unknown outcomes with a provider are reconciled, never retried blind.
+- **EDGE**: settings validated at boot; one error writer, and errors leak nothing; time, IDs and randomness come from the platform.
+
+Every route is added through `httpx.Routes` and names its permission
+(`<module>.<aggregate>.<action>`). With `PERMISSIONS=deny` (the default)
+every protected route answers 403 until a real checker is bound in
+`cmd/server/main.go`.
+
+## Identifiers
+
+| Kind | Form |
+| --- | --- |
+| Aggregate, entity, event and outbox IDs | UUIDv7 (time-ordered, internal) |
+| Public IDs (`--public-id`), correlation IDs | UUIDv4 |
+| Operation keys | UUIDv5 of the operation, mode and business key |
+| Secrets | 32 random bytes, stored hashed |
+
+## Run it
+
+```bash
+docker compose up -d postgres     # the Docker context decides where it runs
+cp .env.example .env
+make run                          # migrations apply at boot
+curl -s localhost:8080/health/ready
+```
+
+Exercise the real flow over HTTP after each change: create with an
+`Idempotency-Key`, read it back, list, update, archive.

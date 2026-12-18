@@ -1,0 +1,9 @@
+package auth
+
+// Grants is the role table used when PERMISSIONS=roles: each role and the
+// permissions it grants. Route permissions read <module>.<aggregate>.<action>,
+// such as payments.payment.create; "*" grants every permission. Review it
+// before enabling roles anywhere but a developer's machine.
+var Grants = map[string][]string{
+	"admin": {"*"},
+}

@@ -1,0 +1,8 @@
+package command
+
+import "github.com/google/uuid"
+
+// Archive{{.Name.Pascal}} asks to take a {{.Name.Words}} out of use.
+type Archive{{.Name.Pascal}} struct {
+	ID uuid.UUID // the ID callers know the {{.Name.Words}} by
+}

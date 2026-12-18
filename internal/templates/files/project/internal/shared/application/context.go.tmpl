@@ -1,0 +1,50 @@
+// Package application is the service-wide application kernel: the
+// execution context, the ports every module's application layer uses, and
+// how an operation runs once (SHAPE, PORT, EFFECT).
+package application
+
+import (
+	"github.com/google/uuid"
+
+	"{{.ModulePath}}/internal/shared/domain"
+)
+
+// Principal is the verified caller: a user, a service account or "system".
+type Principal struct {
+	ID       string
+	TenantID string // "" for platform-level callers
+	Roles    []string
+	Mode     domain.Mode
+}
+
+// ExecutionContext is who is acting, for whom, in which mode and as part of
+// what (INTENT, EVENT). The platform builds it at the edge from verified
+// credentials; commands and queries receive it next to their fields, never
+// from a request body.
+type ExecutionContext struct {
+	Principal              Principal
+	CorrelationID          uuid.UUID
+	CausationID            *uuid.UUID // the message that caused this work; nil when it started at the edge
+	Attempt                *Attempt   // the caller's key for this attempt; nil when it sent none
+	AuthorizationReference string     // the permission decision that let the call in, for the audit record
+}
+
+// Attempt is one attempt at an operation as the caller named it: the
+// Idempotency-Key header at the edge, or the ID of the causing message.
+type Attempt struct {
+	Reference   string
+	Fingerprint string // SHA-256 of what was asked, so one key cannot stand for two requests
+}
+
+// CausedBy is the context of work a received message caused: the message's
+// ID is both its causation and its attempt, so a redelivery runs once.
+func (ec ExecutionContext) CausedBy(messageID uuid.UUID) ExecutionContext {
+	ec.CausationID = &messageID
+	ec.Attempt = &Attempt{Reference: messageID.String(), Fingerprint: messageID.String()}
+	return ec
+}
+
+// System is the context of work the service starts itself, such as a job.
+func System(correlationID uuid.UUID) ExecutionContext {
+	return ExecutionContext{Principal: Principal{ID: "system", Mode: domain.ModeLive}, CorrelationID: correlationID}
+}

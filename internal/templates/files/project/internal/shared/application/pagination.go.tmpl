@@ -1,0 +1,33 @@
+package application
+
+import "github.com/google/uuid"
+
+// Page sizes: lists are read in pages, never whole (DATA).
+const (
+	DefaultPageLimit = 50
+	MaxPageLimit     = 100
+)
+
+// PageRequest asks for up to Limit items after the item with ID After,
+// in creation order.
+type PageRequest struct {
+	Limit int
+	After *uuid.UUID
+}
+
+// NewPageRequest keeps the limit within 1 to MaxPageLimit; 0 means the default.
+func NewPageRequest(limit int, after *uuid.UUID) PageRequest {
+	switch {
+	case limit <= 0:
+		limit = DefaultPageLimit
+	case limit > MaxPageLimit:
+		limit = MaxPageLimit
+	}
+	return PageRequest{Limit: limit, After: after}
+}
+
+// Page is one page of items; Next is the cursor of the following page, nil on the last.
+type Page[T any] struct {
+	Items []T
+	Next  *uuid.UUID
+}

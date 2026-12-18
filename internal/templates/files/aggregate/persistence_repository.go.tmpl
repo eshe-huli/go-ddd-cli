@@ -1,0 +1,126 @@
+package persistence
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"{{.Shared "platform/database"}}"
+	shareddomain "{{.Shared "shared/domain"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// {{.Name.Pascal}}Repository stores {{.Plural.Words}} in Postgres.
+type {{.Name.Pascal}}Repository struct {
+	db *gorm.DB
+}
+
+// New{{.Name.Pascal}}Repository stores {{.Plural.Words}} in db.
+func New{{.Name.Pascal}}Repository(db *gorm.DB) *{{.Name.Pascal}}Repository {
+	return &{{.Name.Pascal}}Repository{db: db}
+}
+
+var _ {{.Pkg}}.Repository = (*{{.Name.Pascal}}Repository)(nil)
+
+func (r *{{.Name.Pascal}}Repository) Add(ctx context.Context, {{.Recv}} *{{.Pkg}}.{{.Name.Pascal}}) error {
+	rec := {{.Name.Camel}}ToRecord({{.Recv}}.Snapshot())
+	if err := database.Conn(ctx, r.db).Create(&rec).Error; err != nil {
+		return {{.Name.Camel}}WriteError(err)
+	}
+	return nil
+}
+
+func (r *{{.Name.Pascal}}Repository) Get(ctx context.Context, id uuid.UUID) (*{{.Pkg}}.{{.Name.Pascal}}, error) {
+	return r.find(ctx, "id = ?", id)
+}
+{{- if .PublicID}}
+
+func (r *{{.Name.Pascal}}Repository) GetByPublicID(ctx context.Context, publicID uuid.UUID) (*{{.Pkg}}.{{.Name.Pascal}}, error) {
+	return r.find(ctx, "public_id = ?", publicID)
+}
+{{- end}}
+
+func (r *{{.Name.Pascal}}Repository) find(ctx context.Context, where string, arg any) (*{{.Pkg}}.{{.Name.Pascal}}, error) {
+	var rec {{.Name.Camel}}Record
+	err := database.Conn(ctx, r.db).Where(where+" AND archived_at IS NULL", arg).Take(&rec).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, {{.Pkg}}.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	s, err := {{.Name.Camel}}FromRecord(rec)
+	if err != nil {
+		return nil, fmt.Errorf("read {{.Name.Words}} %s: %w", rec.ID, err)
+	}
+	return {{.Pkg}}.Restore(s), nil
+}
+
+// Save writes the changes if nobody changed the {{.Name.Words}} since it was read.
+func (r *{{.Name.Pascal}}Repository) Save(ctx context.Context, {{.Recv}} *{{.Pkg}}.{{.Name.Pascal}}) error {
+	rec := {{.Name.Camel}}ToRecord({{.Recv}}.Snapshot())
+	res := database.Conn(ctx, r.db).Model(&{{.Name.Camel}}Record{}).
+		Where("id = ? AND version = ?", rec.ID, rec.Version).
+		Updates(map[string]any{
+{{- range .Fields}}
+			{{.UpdateColumns}}
+{{- end}}
+			"updated_at":  rec.UpdatedAt,
+			"archived_at": rec.ArchivedAt,
+			"version":     rec.Version + 1,
+		})
+	if res.Error != nil {
+		return {{.Name.Camel}}WriteError(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return {{.Pkg}}.ErrChangedConcurrently
+	}
+	return nil
+}
+
+func {{.Name.Camel}}WriteError(err error) error {
+{{- if .HasUnique}}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return {{.Pkg}}.ErrDuplicate
+	}
+{{- end}}
+	return err
+}
+
+func {{.Name.Camel}}ToRecord(s {{.Pkg}}.Snapshot) {{.Name.Camel}}Record {
+	rec := {{.Name.Camel}}Record{
+		ID: s.ID,
+{{- if .PublicID}}
+		PublicID: s.PublicID,
+{{- end}}
+		CreatedAt:  s.CreatedAt,
+		UpdatedAt:  s.UpdatedAt,
+		ArchivedAt: s.ArchivedAt,
+		Version:    s.Version,
+	}
+{{- range .Fields}}
+	{{.ToRecord $.Q}}
+{{- end}}
+	return rec
+}
+
+func {{.Name.Camel}}FromRecord(rec {{.Name.Camel}}Record) (out {{.Pkg}}.Snapshot, err error) {
+	out = {{.Pkg}}.Snapshot{
+		ID: rec.ID,
+{{- if .PublicID}}
+		PublicID: rec.PublicID,
+{{- end}}
+		CreatedAt:  rec.CreatedAt,
+		UpdatedAt:  rec.UpdatedAt,
+		ArchivedAt: rec.ArchivedAt,
+		Version:    rec.Version,
+	}
+{{- range .Fields}}
+	{{.FromRecord $.Q}}
+{{- end}}
+	return out, nil
+}
+

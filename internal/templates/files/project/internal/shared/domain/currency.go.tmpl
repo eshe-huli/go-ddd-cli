@@ -1,0 +1,45 @@
+package domain
+
+// Currency is an ISO 4217 code this service handles (TYPE). Add a currency
+// here, with the digits of its minor unit, before using it.
+type Currency string
+
+const (
+	XOF Currency = "XOF"
+	XAF Currency = "XAF"
+	GNF Currency = "GNF"
+	NGN Currency = "NGN"
+	GHS Currency = "GHS"
+	KES Currency = "KES"
+	MAD Currency = "MAD"
+	USD Currency = "USD"
+	EUR Currency = "EUR"
+	GBP Currency = "GBP"
+)
+
+// minorDigits are the digits of each currency's minor unit: XOF has none,
+// USD has two (DATA).
+var minorDigits = map[Currency]int{
+	XOF: 0, XAF: 0, GNF: 0,
+	NGN: 2, GHS: 2, KES: 2, MAD: 2, USD: 2, EUR: 2, GBP: 2,
+}
+
+// ParseCurrency reads a code; it refuses one this service does not handle.
+func ParseCurrency(s string) (Currency, error) {
+	c := Currency(s)
+	if !c.Valid() {
+		return "", ErrUnsupportedCurrency
+	}
+	return c, nil
+}
+
+// Valid reports whether this service handles the currency.
+func (c Currency) Valid() bool {
+	_, ok := minorDigits[c]
+	return ok
+}
+
+// MinorDigits are the digits after the decimal point.
+func (c Currency) MinorDigits() int { return minorDigits[c] }
+
+func (c Currency) String() string { return string(c) }

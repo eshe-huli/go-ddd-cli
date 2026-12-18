@@ -1,0 +1,28 @@
+-- +goose Up
+CREATE TABLE {{.Table}} (
+    id UUID PRIMARY KEY,
+{{- if .PublicID}}
+    public_id UUID NOT NULL,
+{{- end}}
+{{- range .Fields}}
+{{- range .SQLColumns $.Table}}
+    {{.}},
+{{- end}}
+{{- end}}
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    archived_at TIMESTAMPTZ,
+    version BIGINT NOT NULL
+);
+{{- if .PublicID}}
+
+CREATE UNIQUE INDEX {{.Table}}_public_id_key ON {{.Table}} (public_id);
+{{- end}}
+{{- range .Fields}}
+{{- range .SQLIndexes $.Table}}
+{{.}}
+{{- end}}
+{{- end}}
+
+-- +goose Down
+DROP TABLE {{.Table}};

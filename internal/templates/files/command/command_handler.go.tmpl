@@ -1,0 +1,49 @@
+{{- $v := .Recv -}}
+package command
+
+import (
+	"context"
+
+	"{{.Shared "shared/application"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// {{.Command.Pascal}}Handler handles {{.Command.Pascal}} (INTENT, EFFECT).
+type {{.Command.Pascal}}Handler struct {
+	uow      application.UnitOfWork
+	receipts application.ReceiptStore
+	keys     application.OperationKeys
+	bus      application.EventBus
+	clock    application.Clock
+	repo     {{.Pkg}}.Repository
+}
+
+// New{{.Command.Pascal}}Handler builds the handler.
+func New{{.Command.Pascal}}Handler(uow application.UnitOfWork, receipts application.ReceiptStore, keys application.OperationKeys,
+	bus application.EventBus, clock application.Clock, repo {{.Pkg}}.Repository) *{{.Command.Pascal}}Handler {
+	return &{{.Command.Pascal}}Handler{uow: uow, receipts: receipts, keys: keys, bus: bus, clock: clock, repo: repo}
+}
+
+// Handle applies the command once per caller attempt.
+func (h *{{.Command.Pascal}}Handler) Handle(ctx context.Context, cmd {{.Command.Pascal}}, ec application.ExecutionContext) error {
+	claim, err := application.CallerClaim(h.keys, "{{.Operation}}", ec)
+	if err != nil {
+		return err
+	}
+	return h.uow.Do(ctx, func(ctx context.Context) error {
+		_, err := application.RunOnce(ctx, h.receipts, claim, func() (struct{}, error) {
+			{{$v}}, err := h.repo.{{.GetMethod}}(ctx, cmd.ID)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if err := {{$v}}.{{.Method.Pascal}}({{range .Fields}}cmd.{{.Pascal}}, {{end}}h.clock.Now()); err != nil {
+				return struct{}{}, err
+			}
+			if err := h.repo.Save(ctx, {{$v}}); err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, h.bus.Publish(ctx, ec, {{$v}}.PullEvents()...)
+		})
+		return err
+	})
+}

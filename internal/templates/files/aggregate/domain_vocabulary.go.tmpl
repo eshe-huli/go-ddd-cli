@@ -1,0 +1,39 @@
+package {{.Pkg}}
+
+import shareddomain "{{.Shared "shared/domain"}}"
+
+// {{.F.Type}} is a {{.Name.Words}}'s {{.F.Words}} (TYPE).
+type {{.F.Type}} string
+
+const (
+{{- range .F.Values}}
+	{{.Const}} {{$.F.Type}} = "{{.Value}}"
+{{- end}}
+)
+
+// {{.F.Camel}}Values lists every {{.F.Words}} (DATA).
+var {{.F.Camel}}Values = map[{{.F.Type}}]struct{}{
+{{- range .F.Values}}
+	{{.Const}}: {},
+{{- end}}
+}
+
+// {{.F.InvalidErr}} refuses a {{.F.Words}} that is not listed.
+var {{.F.InvalidErr}} = shareddomain.RuleViolation("{{.Code (print .F.Snake "_invalid")}}", "{{.F.Sentence}} must be {{.F.Hint}}")
+
+// Parse{{.F.Type}} reads a {{.F.Words}}; it refuses one that is not listed.
+func Parse{{.F.Type}}(s string) ({{.F.Type}}, error) {
+	v := {{.F.Type}}(s)
+	if !v.Valid() {
+		return "", {{.F.InvalidErr}}
+	}
+	return v, nil
+}
+
+// Valid reports whether v is listed.
+func (v {{.F.Type}}) Valid() bool {
+	_, ok := {{.F.Camel}}Values[v]
+	return ok
+}
+
+func (v {{.F.Type}}) String() string { return string(v) }

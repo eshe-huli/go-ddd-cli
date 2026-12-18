@@ -1,0 +1,36 @@
+package domain
+
+import "time"
+
+// Date is a calendar date with no time or zone, such as a due date (TYPE).
+type Date struct {
+	year  int
+	month time.Month
+	day   int
+}
+
+// ParseDate reads 2006-01-02.
+func ParseDate(s string) (Date, error) {
+	t, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		return Date{}, ErrInvalidDate
+	}
+	return DateOf(t), nil
+}
+
+// DateOf is the calendar date of t in t's location.
+func DateOf(t time.Time) Date {
+	y, m, d := t.Date()
+	return Date{y, m, d}
+}
+
+// Time is the date's midnight in UTC, for storage.
+func (d Date) Time() time.Time { return time.Date(d.year, d.month, d.day, 0, 0, 0, 0, time.UTC) }
+
+// IsZero reports whether the date was never set.
+func (d Date) IsZero() bool { return d == Date{} }
+
+// Before reports whether d comes before o.
+func (d Date) Before(o Date) bool { return d.Time().Before(o.Time()) }
+
+func (d Date) String() string { return d.Time().Format(time.DateOnly) }

@@ -1,0 +1,15 @@
+# Settings are validated at boot; the service names every missing or wrong one.
+APP_ENV=development
+HTTP_ADDR=127.0.0.1:8080
+DATABASE_URL=postgres://app:app@127.0.0.1:5432/{{.DBName}}?sslmode=disable
+
+# local: every request acts as LOCAL_PRINCIPAL (development, loopback only).
+# oidc: bearer tokens verified against OIDC_ISSUER for OIDC_AUDIENCE.
+AUTH_MODE=local
+LOCAL_ROLES=admin
+# OIDC_ISSUER=https://login.joonalabs.com
+# OIDC_AUDIENCE=
+# OIDC_ROLES_CLAIM=roles
+
+# deny (default) refuses every protected route; roles uses internal/platform/auth/grants.go.
+PERMISSIONS=roles

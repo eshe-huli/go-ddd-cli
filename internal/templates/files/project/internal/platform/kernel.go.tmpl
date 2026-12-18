@@ -1,0 +1,49 @@
+// Package platform is the service's plumbing, one package per capability
+// (SHAPE). Kernel gathers what modules take in their composition roots.
+package platform
+
+import (
+	"log/slog"
+
+	"gorm.io/gorm"
+
+	"{{.ModulePath}}/internal/platform/crypto"
+	"{{.ModulePath}}/internal/platform/database"
+	"{{.ModulePath}}/internal/platform/eventbackbone"
+	"{{.ModulePath}}/internal/platform/operations"
+	"{{.ModulePath}}/internal/platform/system"
+	"{{.ModulePath}}/internal/shared/application"
+)
+
+// Kernel holds the platform's implementations of the service-wide ports.
+type Kernel struct {
+	DB          *gorm.DB
+	UnitOfWork  application.UnitOfWork
+	Bus         *eventbackbone.Bus
+	Outbox      application.Outbox
+	Receipts    application.ReceiptStore
+	Keys        application.OperationKeys
+	IDs         application.IDs
+	Clock       application.Clock
+	Secrets     application.Secrets
+	Permissions application.PermissionChecker
+	Log         *slog.Logger
+}
+
+// NewKernel builds the kernel on db.
+func NewKernel(db *gorm.DB, permissions application.PermissionChecker, log *slog.Logger) *Kernel {
+	clock, ids := system.Clock{}, system.IDs{}
+	return &Kernel{
+		DB:          db,
+		UnitOfWork:  database.NewUnitOfWork(db),
+		Bus:         eventbackbone.NewBus(ids, log),
+		Outbox:      eventbackbone.NewOutbox(db),
+		Receipts:    operations.NewStore(db, clock),
+		Keys:        crypto.OperationKeys{},
+		IDs:         ids,
+		Clock:       clock,
+		Secrets:     crypto.Secrets{},
+		Permissions: permissions,
+		Log:         log,
+	}
+}

@@ -1,0 +1,63 @@
+package eventbackbone
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"{{.ModulePath}}/internal/platform/database"
+	"{{.ModulePath}}/internal/shared/application"
+)
+
+// outboxRecord is a message waiting to leave the service.
+type outboxRecord struct {
+	ID            uuid.UUID  `gorm:"column:id;type:uuid;primaryKey"`
+	Name          string     `gorm:"column:name"`
+	Payload       string     `gorm:"column:payload;type:jsonb"`
+	OccurredAt    time.Time  `gorm:"column:occurred_at"`
+	CorrelationID uuid.UUID  `gorm:"column:correlation_id;type:uuid"`
+	CausationID   *uuid.UUID `gorm:"column:causation_id;type:uuid"`
+	OperationKey  *uuid.UUID `gorm:"column:operation_key;type:uuid"`
+	Attempts      int        `gorm:"column:attempts"`
+	NextAttemptAt time.Time  `gorm:"column:next_attempt_at"`
+	DeliveredAt   *time.Time `gorm:"column:delivered_at"`
+	LastError     *string    `gorm:"column:last_error"`
+}
+
+func (outboxRecord) TableName() string { return "outbox_messages" }
+
+// Outbox stores messages in the unit of work that caused them (EFFECT).
+type Outbox struct {
+	db *gorm.DB
+}
+
+// NewOutbox stores messages in db.
+func NewOutbox(db *gorm.DB) *Outbox { return &Outbox{db: db} }
+
+// Add stores the messages; it refuses to run outside a unit of work, where
+// the message could commit without its change or the change without it.
+func (o *Outbox) Add(ctx context.Context, messages ...application.OutboxMessage) error {
+	if len(messages) == 0 {
+		return nil
+	}
+	if !database.InTransaction(ctx) {
+		return errors.New("outbox messages are added inside a unit of work")
+	}
+	records := make([]outboxRecord, len(messages))
+	for i, m := range messages {
+		payload, err := json.Marshal(m.Payload)
+		if err != nil {
+			return err
+		}
+		records[i] = outboxRecord{
+			ID: m.ID, Name: m.Name, Payload: string(payload), OccurredAt: m.OccurredAt,
+			CorrelationID: m.CorrelationID, CausationID: m.CausationID, OperationKey: m.OperationKey,
+			NextAttemptAt: m.OccurredAt,
+		}
+	}
+	return database.Conn(ctx, o.db).Create(&records).Error
+}

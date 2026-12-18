@@ -1,0 +1,197 @@
+{{- $r := .Recv -}}
+// Package {{.Pkg}} is the {{.Name.Words}} aggregate of the {{.Module.Words}}
+// module: what is true and allowed about a {{.Name.Words}} (MODEL). It knows
+// nothing of HTTP, SQL or JSON.
+package {{.Pkg}}
+
+import (
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	shareddomain "{{.Shared "shared/domain"}}"
+)
+
+// {{.Name.Pascal}} is the aggregate root. Its state changes only through its
+// methods, and each change records the event it produces (EVENT).
+type {{.Name.Pascal}} struct {
+	shareddomain.AggregateRoot
+	id uuid.UUID
+{{- if .PublicID}}
+	publicID uuid.UUID
+{{- end}}
+{{- range .Fields}}
+	{{.Camel}} {{.GoType ""}}
+{{- end}}
+	createdAt  time.Time
+	updatedAt  time.Time
+	archivedAt *time.Time
+	version    int64
+}
+
+// NewParams are the values a new {{.Name.Words}} starts with.
+type NewParams struct {
+{{- range .Fields}}
+	{{.Pascal}} {{.GoType ""}}
+{{- end}}
+}
+
+// New creates a {{.Name.Words}} and records Created.
+func New(id{{if .PublicID}}, publicID{{end}} uuid.UUID, in NewParams, now time.Time) (*{{.Name.Pascal}}, error) {
+{{- range .RequiredTexts}}
+	if strings.TrimSpace(in.{{.Pascal}}) == "" {
+		return nil, {{.RequiredErr}}
+	}
+{{- end}}
+{{- range .Enums}}
+	if {{if .Optional}}in.{{.Pascal}} != nil && !in.{{.Pascal}}.Valid(){{else}}!in.{{.Pascal}}.Valid(){{end}} {
+		return nil, {{.InvalidErr}}
+	}
+{{- end}}
+	{{$r}} := &{{.Name.Pascal}}{
+		id: id,
+{{- if .PublicID}}
+		publicID: publicID,
+{{- end}}
+{{- range .Fields}}
+		{{.Camel}}: {{if .Optional}}shareddomain.Clone(in.{{.Pascal}}){{else}}in.{{.Pascal}}{{end}},
+{{- end}}
+		createdAt: now,
+		updatedAt: now,
+		version:   1,
+	}
+	{{$r}}.Record(Created{
+		{{.Name.Pascal}}ID: id,
+{{- range .Fields}}
+		{{.Pascal}}: {{$r}}.{{.Camel}},
+{{- end}}
+		OccurredAt: now,
+	})
+	return {{$r}}, nil
+}
+
+// Snapshot is a {{.Name.Words}}'s state, for storage.
+type Snapshot struct {
+	ID uuid.UUID
+{{- if .PublicID}}
+	PublicID uuid.UUID
+{{- end}}
+{{- range .Fields}}
+	{{.Pascal}} {{.GoType ""}}
+{{- end}}
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	ArchivedAt *time.Time
+	Version    int64
+}
+
+// Restore rebuilds a {{.Name.Words}} from storage, recording nothing.
+func Restore(s Snapshot) *{{.Name.Pascal}} {
+	return &{{.Name.Pascal}}{
+		id: s.ID,
+{{- if .PublicID}}
+		publicID: s.PublicID,
+{{- end}}
+{{- range .Fields}}
+		{{.Camel}}: s.{{.Pascal}},
+{{- end}}
+		createdAt:  s.CreatedAt,
+		updatedAt:  s.UpdatedAt,
+		archivedAt: s.ArchivedAt,
+		version:    s.Version,
+	}
+}
+
+// Snapshot is the state to store.
+func ({{$r}} *{{.Name.Pascal}}) Snapshot() Snapshot {
+	return Snapshot{
+		ID: {{$r}}.id,
+{{- if .PublicID}}
+		PublicID: {{$r}}.publicID,
+{{- end}}
+{{- range .Fields}}
+		{{.Pascal}}: {{if .Optional}}shareddomain.Clone({{$r}}.{{.Camel}}){{else}}{{$r}}.{{.Camel}}{{end}},
+{{- end}}
+		CreatedAt:  {{$r}}.createdAt,
+		UpdatedAt:  {{$r}}.updatedAt,
+		ArchivedAt: shareddomain.Clone({{$r}}.archivedAt),
+		Version:    {{$r}}.version,
+	}
+}
+
+// ID is the internal UUIDv7; it is never shared outside the service{{if not .PublicID}} unless it is the only ID{{end}}.
+func ({{$r}} *{{.Name.Pascal}}) ID() uuid.UUID { return {{$r}}.id }
+{{- if .PublicID}}
+
+// PublicID is the UUIDv4 callers know the {{.Name.Words}} by.
+func ({{$r}} *{{.Name.Pascal}}) PublicID() uuid.UUID { return {{$r}}.publicID }
+{{- end}}
+{{- range .Fields}}
+
+func ({{$r}} *{{$.Name.Pascal}}) {{.Pascal}}() {{.GoType ""}} { return {{if .Optional}}shareddomain.Clone({{$r}}.{{.Camel}}){{else}}{{$r}}.{{.Camel}}{{end}} }
+{{- end}}
+
+func ({{$r}} *{{.Name.Pascal}}) CreatedAt() time.Time { return {{$r}}.createdAt }
+func ({{$r}} *{{.Name.Pascal}}) UpdatedAt() time.Time { return {{$r}}.updatedAt }
+
+// Changes are the values an update sets; a nil value stays as it is.
+type Changes struct {
+{{- range .Fields}}
+	{{.Pascal}} *{{.BaseType ""}}
+{{- if .Optional}}
+	Clear{{.Pascal}} bool // removes the value
+{{- end}}
+{{- end}}
+}
+
+// Update applies c and records Updated when a value changed. It reports
+// whether anything did.
+func ({{$r}} *{{.Name.Pascal}}) Update(c Changes, now time.Time) (bool, error) {
+{{- range .RequiredTexts}}
+	if c.{{.Pascal}} != nil && strings.TrimSpace(*c.{{.Pascal}}) == "" {
+		return false, {{.RequiredErr}}
+	}
+{{- end}}
+{{- range .Enums}}
+	if c.{{.Pascal}} != nil && !c.{{.Pascal}}.Valid() {
+		return false, {{.InvalidErr}}
+	}
+{{- end}}
+	var changed []string
+{{- range .Fields}}
+{{- if .Optional}}
+	if c.Clear{{.Pascal}} {
+		if {{$r}}.{{.Camel}} != nil {
+			{{$r}}.{{.Camel}} = nil
+			changed = append(changed, "{{.JS}}")
+		}
+	} else if c.{{.Pascal}} != nil && ({{$r}}.{{.Camel}} == nil || !({{.Equal (print "(*" $r "." .Camel ")") (print "(*c." .Pascal ")")}})) {
+		{{$r}}.{{.Camel}} = shareddomain.Clone(c.{{.Pascal}})
+		changed = append(changed, "{{.JS}}")
+	}
+{{- else}}
+	if c.{{.Pascal}} != nil && !({{.Equal (print $r "." .Camel) (print "(*c." .Pascal ")")}}) {
+		{{$r}}.{{.Camel}} = *c.{{.Pascal}}
+		changed = append(changed, "{{.JS}}")
+	}
+{{- end}}
+{{- end}}
+	if len(changed) == 0 {
+		return false, nil
+	}
+	{{$r}}.updatedAt = now
+	{{$r}}.Record(Updated{ {{- .Name.Pascal}}ID: {{$r}}.id, Changed: changed, OccurredAt: now})
+	return true, nil
+}
+
+// Archive takes the {{.Name.Words}} out of use: reads stop returning it.
+func ({{$r}} *{{.Name.Pascal}}) Archive(now time.Time) error {
+	if {{$r}}.archivedAt != nil {
+		return ErrArchived
+	}
+	{{$r}}.archivedAt = &now
+	{{$r}}.updatedAt = now
+	{{$r}}.Record(Archived{ {{- .Name.Pascal}}ID: {{$r}}.id, OccurredAt: now})
+	return nil
+}

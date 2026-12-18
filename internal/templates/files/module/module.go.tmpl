@@ -1,0 +1,22 @@
+// Package {{.Lower}} is the {{.Words}} module. module.go composes it with
+// explicit constructors; contracts.go is its only door to other modules
+// (SHAPE).
+package {{.Lower}}
+
+import (
+	"{{.ModulePath}}/internal/platform"
+	"{{.ModulePath}}/internal/platform/httpx"
+)
+
+// Module is the {{.Words}} module's composition root.
+type Module struct {
+	k *platform.Kernel
+}
+
+// New builds the module on the platform's kernel.
+func New(k *platform.Kernel) *Module { return &Module{k: k} }
+
+// Routes adds the module's routes; every route names its permission (INTENT).
+func (m *Module) Routes(r httpx.Routes) {
+	// go-ddd:routes (go-ddd generate aggregate adds slices above this line)
+}

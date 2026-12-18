@@ -1,0 +1,75 @@
+package http
+
+import (
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+
+	"{{.Import "application/command"}}"
+	"{{.Import "application/query"}}"
+	"{{.Shared "platform/httpx"}}"
+	shareddomain "{{.Shared "shared/domain"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// {{.Command.Pascal}}Endpoint serves POST /{{.Route}}/:id/{{.Method.Kebab}}.
+type {{.Command.Pascal}}Endpoint struct {
+	handle *command.{{.Command.Pascal}}Handler
+	get    *query.Get{{.Name.Pascal}}Handler
+}
+
+// New{{.Command.Pascal}}Endpoint builds the endpoint.
+func New{{.Command.Pascal}}Endpoint(handle *command.{{.Command.Pascal}}Handler, get *query.Get{{.Name.Pascal}}Handler) *{{.Command.Pascal}}Endpoint {
+	return &{{.Command.Pascal}}Endpoint{handle: handle, get: get}
+}
+
+// Routes adds the route with its permission (INTENT).
+func (e *{{.Command.Pascal}}Endpoint) Routes(r httpx.Routes) {
+	r.Post("/{{.Route}}/:id/{{.Method.Kebab}}", "{{.Operation}}", e.Handle)
+}
+
+// {{.Command.Camel}}Request is the body of POST /{{.Route}}/:id/{{.Method.Kebab}}.
+type {{.Command.Camel}}Request struct {
+{{- range .Fields}}
+	{{.Pascal}} {{.RequestType}} `json:"{{.JSON}}"`
+{{- end}}
+}
+
+func (r {{.Command.Camel}}Request) command(id uuid.UUID) (command.{{.Command.Pascal}}, error) {
+	var v httpx.Validation
+	cmd := command.{{.Command.Pascal}}{ID: id}
+{{- range .Fields}}
+	{{.CreateParse $.Q}}
+{{- end}}
+	return cmd, v.Err()
+}
+
+// Handle answers 200 with the {{.Name.Words}} once the command applied. Send an
+// Idempotency-Key to retry safely.
+func (e *{{.Command.Pascal}}Endpoint) Handle(c *fiber.Ctx) error {
+	ec, err := httpx.Execution(c)
+	if err != nil {
+		return err
+	}
+	id, err := httpx.PathID(c, "id")
+	if err != nil {
+		return err
+	}
+	var req {{.Command.Camel}}Request
+	if err := httpx.DecodeOptional(c, &req); err != nil {
+		return err
+	}
+	cmd, err := req.command(id)
+	if err != nil {
+		return err
+	}
+	if err := e.handle.Handle(c.UserContext(), cmd, ec); err != nil {
+		return err
+	}
+	view, err := e.get.Handle(c.UserContext(), query.Get{{.Name.Pascal}}{ID: id}, ec)
+	if err != nil {
+		return err
+	}
+	return c.JSON({{.Name.Camel}}ResponseFrom(view))
+}

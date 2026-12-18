@@ -1,0 +1,85 @@
+package persistence
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"{{.Import "application/query"}}"
+	"{{.Shared "platform/database"}}"
+	"{{.Shared "shared/application"}}"
+	shareddomain "{{.Shared "shared/domain"}}"
+	"{{.Import (print "domain/" .Pkg)}}"
+)
+
+// {{.Name.Pascal}}Reader builds {{.Name.Words}} views from Postgres (DATA): lists
+// are keyset pages in ID order, so a page costs the same at any depth.
+type {{.Name.Pascal}}Reader struct {
+	db *gorm.DB
+}
+
+// New{{.Name.Pascal}}Reader reads {{.Plural.Words}} from db.
+func New{{.Name.Pascal}}Reader(db *gorm.DB) *{{.Name.Pascal}}Reader {
+	return &{{.Name.Pascal}}Reader{db: db}
+}
+
+var _ query.{{.Name.Pascal}}Reader = (*{{.Name.Pascal}}Reader)(nil)
+
+func (r *{{.Name.Pascal}}Reader) Get(ctx context.Context, id uuid.UUID) (query.{{.Name.Pascal}}View, error) {
+	var rec {{.Name.Camel}}Record
+	err := database.Conn(ctx, r.db).Where("{{.IDColumn}} = ? AND archived_at IS NULL", id).Take(&rec).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return query.{{.Name.Pascal}}View{}, {{.Pkg}}.ErrNotFound
+	}
+	if err != nil {
+		return query.{{.Name.Pascal}}View{}, err
+	}
+	return {{.Name.Camel}}ToView(rec)
+}
+
+func (r *{{.Name.Pascal}}Reader) List(ctx context.Context, page application.PageRequest) (application.Page[query.{{.Name.Pascal}}View], error) {
+	q := database.Conn(ctx, r.db).Where("archived_at IS NULL")
+	if page.After != nil {
+{{- if .PublicID}}
+		q = q.Where("id > (SELECT id FROM {{.Table}} WHERE public_id = ?)", *page.After)
+{{- else}}
+		q = q.Where("id > ?", *page.After)
+{{- end}}
+	}
+	var recs []{{.Name.Camel}}Record
+	if err := q.Order("id").Limit(page.Limit + 1).Find(&recs).Error; err != nil {
+		return application.Page[query.{{.Name.Pascal}}View]{}, err
+	}
+	out := application.Page[query.{{.Name.Pascal}}View]{Items: make([]query.{{.Name.Pascal}}View, 0, min(len(recs), page.Limit))}
+	for i, rec := range recs {
+		if i == page.Limit {
+			next := out.Items[i-1].{{.KeyGetter}}
+			out.Next = &next
+			break
+		}
+		view, err := {{.Name.Camel}}ToView(rec)
+		if err != nil {
+			return application.Page[query.{{.Name.Pascal}}View]{}, err
+		}
+		out.Items = append(out.Items, view)
+	}
+	return out, nil
+}
+
+func {{.Name.Camel}}ToView(rec {{.Name.Camel}}Record) (out query.{{.Name.Pascal}}View, err error) {
+	out = query.{{.Name.Pascal}}View{
+		ID: rec.ID,
+{{- if .PublicID}}
+		PublicID: rec.PublicID,
+{{- end}}
+		CreatedAt: rec.CreatedAt,
+		UpdatedAt: rec.UpdatedAt,
+	}
+{{- range .Fields}}
+	{{.FromRecord $.Q}}
+{{- end}}
+	return out, nil
+}
+

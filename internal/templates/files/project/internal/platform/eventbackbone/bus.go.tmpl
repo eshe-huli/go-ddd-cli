@@ -1,0 +1,87 @@
+// Package eventbackbone carries events (EVENT): the in-process bus that
+// hands a change's events to subscribers once it commits, and the outbox
+// and relay that deliver messages to other services.
+package eventbackbone
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"{{.ModulePath}}/internal/platform/database"
+	"{{.ModulePath}}/internal/shared/application"
+	"{{.ModulePath}}/internal/shared/domain"
+)
+
+// Envelope is a published event with the IDs that trace it.
+type Envelope struct {
+	ID            uuid.UUID // UUIDv7
+	Name          string
+	Event         domain.Event
+	CorrelationID uuid.UUID
+	CausationID   *uuid.UUID
+	PrincipalID   string
+	Mode          domain.Mode
+}
+
+// Subscriber reacts to an event after the change that caused it committed.
+// It runs once per publication; work it must not lose goes through the
+// outbox or its own unit of work with the event ID as its attempt.
+type Subscriber func(ctx context.Context, e Envelope) error
+
+// Bus is the in-process event bus.
+type Bus struct {
+	ids  application.IDs
+	log  *slog.Logger
+	mu   sync.RWMutex
+	subs map[string][]Subscriber
+}
+
+// NewBus is a bus with no subscribers.
+func NewBus(ids application.IDs, log *slog.Logger) *Bus {
+	return &Bus{ids: ids, log: log, subs: map[string][]Subscriber{}}
+}
+
+// Subscribe adds s for the events named name.
+func (b *Bus) Subscribe(name string, s Subscriber) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.subs[name] = append(b.subs[name], s)
+}
+
+// Publish stamps the events and hands them to subscribers once the current
+// unit of work commits; nothing is delivered if it rolls back.
+func (b *Bus) Publish(ctx context.Context, ec application.ExecutionContext, events ...domain.Event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	envelopes := make([]Envelope, len(events))
+	for i, e := range events {
+		envelopes[i] = Envelope{
+			ID: b.ids.NewEventID(), Name: e.EventName(), Event: e,
+			CorrelationID: ec.CorrelationID, CausationID: ec.CausationID,
+			PrincipalID: ec.Principal.ID, Mode: ec.Principal.Mode,
+		}
+	}
+	database.AfterCommit(ctx, func(ctx context.Context) { b.dispatch(ctx, envelopes) })
+	return nil
+}
+
+func (b *Bus) dispatch(ctx context.Context, envelopes []Envelope) {
+	for _, e := range envelopes {
+		b.mu.RLock()
+		subs := b.subs[e.Name]
+		b.mu.RUnlock()
+		for _, s := range subs {
+			sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			if err := s(sctx, e); err != nil {
+				b.log.Error("event subscriber failed", "event", e.Name, "event_id", e.ID.String(),
+					"correlation_id", e.CorrelationID.String(), "error", err)
+			}
+			cancel()
+		}
+	}
+}
